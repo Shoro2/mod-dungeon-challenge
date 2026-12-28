@@ -6,6 +6,7 @@
 #include "MapMgr.h"
 #include "GameTime.h"
 #include "TemporarySummon.h"
+#include "WorldTierMgr.h"
 #include "Mail.h"
 #include "Item.h"
 #include "CellImpl.h"
@@ -1053,9 +1054,11 @@ void DungeonChallengeMgr::ScaleCreatureForDifficulty(Creature* creature, uint32 
     // the stats.
     // Capped at 81, so bosses (+2) stay at 83: creature_classlevelstats has no
     // real rows above level 83 (base health 1).
+    // A dungeon with a heroic version of the core's own (world_tier_zone) runs
+    // on that one, whose creatures are level 80 already.
     if (uint8 uplift = std::min<uint8>(GetScale(creature->GetMapId()).upliftLevel, 81))
     {
-        if (!creatureData->originalLevel && !IsPlayerSideCreature(creature))
+        if (!creatureData->originalLevel && !IsPlayerSideCreature(creature) && !WorldTierMgr::GetCreatureData(creature))
         {
             uint8 rank = uint8(creature->GetCreatureTemplate()->rank);
             uint8 target = uplift + (IsChallengeBoss(creature) ? 2 : (rank == CREATURE_ELITE_ELITE || rank == CREATURE_ELITE_RAREELITE ? 1 : 0));
