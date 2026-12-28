@@ -50,8 +50,9 @@ wait 2s
 pick again creature:930126 alive
 require again exists
 as gm .dchallenge status
-expect output has "boss yes"
-expect gm sees a
+# still running: with the bot in an instance of its own the run would have ended
+expect output has "state 3"
+expect output has "bosses 0/8"
 
 cleanup
 as gm .cheat god off
