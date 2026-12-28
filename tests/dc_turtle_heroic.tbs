@@ -10,11 +10,6 @@ group party
 place 727 13288.5 11776.2 -31.5
 require a alive
 as gm .cheat god on
-# whoever is still locked to the heroic version would land in the old instance; the players' window releases that lock, `.dchallenge start` does not
-do gm target gm
-as gm .instance unbind all
-do gm target a
-as gm .instance unbind all
 as gm .dchallenge start 815 10
 waitfor gm map 815 timeout 20s
 waitfor a map 815 timeout 20s
@@ -35,6 +30,28 @@ expect output has "boss yes"
 do gm target a
 as gm .instance listbinds
 expect output has "diff: 1"
+
+log a second run with a lockout from the first one
+do gm target rage
+as gm .damage 40000000
+waitfor rage dead timeout 5s
+wait 2s
+# leaving ends the run and sends everybody home, so the way back takes a second step
+place 727 13288.5 11776.2 -31.5
+wait 3s
+place 727 13288.5 11776.2 -31.5
+wait 1s
+as gm .dchallenge start 815 10
+waitfor gm map 815 timeout 20s
+waitfor a map 815 timeout 20s
+wait 2s
+do gm goto -1284 2225 184.2
+wait 2s
+pick again creature:930126 alive
+require again exists
+as gm .dchallenge status
+expect output has "boss yes"
+expect gm sees a
 
 cleanup
 as gm .cheat god off

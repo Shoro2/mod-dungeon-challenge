@@ -405,6 +405,8 @@ public:
     void UpdateRun(ChallengeRun* run, uint32 diff);
     void CompleteRun(ChallengeRun* run);
     void FailRun(ChallengeRun* run);
+    // A start by the NPC or by command: nobody in the group keeps an old instance (a daily lockout included) of the dungeon
+    void ReleaseOldInstances(Player* player, uint32 mapId);
     void EndRunByDeath(ChallengeRun* run);                          // run ended by death/wipe -> SUMMARY state
     void WriteRunEndSignal(ChallengeRun const* run, bool clear);    // C++ -> Lua run-end signal (DB row per participant)
 

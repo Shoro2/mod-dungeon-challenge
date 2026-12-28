@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "World.h"
 #include "Group.h"
+#include "InstanceSaveMgr.h"
 #include "MapMgr.h"
 #include "GameTime.h"
 #include "TemporarySummon.h"
@@ -738,6 +739,37 @@ void DungeonChallengeMgr::CompleteRun(ChallengeRun* run)
     run->summaryElapsedMs = 0;
     run->state = CHALLENGE_STATE_SUMMARY;
     WriteRunEndSignal(run, true);
+}
+
+// Everybody goes to the instance they are bound to: a member with a lockout of their own would land in another instance than the
+// leader, which ends the run as "left the dungeon", and the leader's own old instance has dead creatures, so no run starts in it.
+// The player window releases the instances in OnPlayerBeforeTeleport. Raid lockouts stay.
+void DungeonChallengeMgr::ReleaseOldInstances(Player* player, uint32 mapId)
+{
+    MapEntry const* entry = sMapStore.LookupEntry(mapId);
+    if (!player || !entry || entry->IsRaid())
+        return;
+
+    Difficulty const mode = GetMapDifficultyData(mapId, DUNGEON_DIFFICULTY_HEROIC) ? DUNGEON_DIFFICULTY_HEROIC : DUNGEON_DIFFICULTY_NORMAL;
+    auto release = [&](Player* member)
+    {
+        if (!member || member->GetMapId() == mapId)
+            return;
+        InstancePlayerBind const* bind = sInstanceSaveMgr->PlayerGetBoundInstance(member->GetGUID(), mapId, mode);
+        if (!bind)
+            return;
+        ChallengeRun const* run = GetChallengeRun(bind->save->GetInstanceId());
+        if (!run || run->state != CHALLENGE_STATE_RUNNING)
+            sInstanceSaveMgr->PlayerUnbindInstance(member->GetGUID(), mapId, mode, true, member);
+    };
+
+    if (Group* group = player->GetGroup())
+    {
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            release(ref->GetSource());
+    }
+    else
+        release(player);
 }
 
 void DungeonChallengeMgr::FailRun(ChallengeRun* run)

@@ -1777,6 +1777,7 @@ public:
         else
             player->SetDungeonDifficulty(DUNGEON_DIFFICULTY_HEROIC);
         player->SendDungeonDifficulty(group != nullptr);
+        sDungeonChallengeMgr->ReleaseOldInstances(player, mapId);
 
         if (group)
         {
