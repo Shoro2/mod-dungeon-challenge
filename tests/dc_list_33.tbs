@@ -1,0 +1,108 @@
+name    mod-dungeon-challenge: the boss list of Shadowfang Keep (33) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 33 1
+expect output has "starting"
+waitfor gm map 33 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 33 level 1"
+expect output has "bosses 0/8"
+
+log place 1 - Rethilgore (3914)
+do gm goto -252.1 2123.1 81.7
+wait 2s
+pick b1 creature:3914 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Razorclaw the Butcher (3886)
+do gm goto -202.6 2258.0 76.8
+wait 2s
+pick b2 creature:3886 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Baron Silverlaine (3887)
+do gm goto -275.3 2297.3 76.7
+wait 2s
+pick b3 creature:3887 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Commander Springvale (4278)
+do gm goto -222.6 2259.4 103.3
+wait 2s
+pick b4 creature:4278 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 5 - Odo the Blindwatcher (4279)
+do gm goto -236.7 2146.1 100.6
+wait 2s
+pick b5 creature:4279 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log place 6 - Fenrus the Devourer (4274)
+do gm goto -135.6 2168.7 129.3
+wait 2s
+pick b6 creature:4274 near gm
+require b6 exists
+do gm target b6
+as gm .die
+waitfor b6 dead timeout 5s
+wait 1s
+
+log place 7 - Wolf Master Nandos (3927)
+do gm goto -120.7 2162.0 156.3
+wait 2s
+pick b7 creature:3927 near gm
+require b7 exists
+do gm target b7
+as gm .die
+waitfor b7 dead timeout 5s
+wait 1s
+
+log place 8 - Archmage Arugal (4275)
+do gm goto -76.8 2152.4 156.3
+wait 2s
+pick b8 creature:4275 near gm
+require b8 exists
+do gm target b8
+as gm .die
+waitfor b8 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 8/8"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

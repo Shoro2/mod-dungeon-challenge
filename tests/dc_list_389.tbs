@@ -1,0 +1,68 @@
+name    mod-dungeon-challenge: the boss list of Ragefire Chasm (389) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 389 1
+expect output has "starting"
+waitfor gm map 389 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 389 level 1"
+expect output has "bosses 0/4"
+
+log place 1 - Oggleflint (11517)
+do gm goto -147.5 38.7 -38.3
+wait 2s
+pick b1 creature:11517 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Taragaman the Hungerer (11520)
+do gm goto -244.7 150.1 -18.2
+wait 2s
+pick b2 creature:11520 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Jergosh the Invoker (11518)
+do gm goto -376.8 209.2 -21.3
+wait 2s
+pick b3 creature:11518 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Bazzalan (11519)
+do gm goto -384.9 146.0 8.3
+wait 2s
+pick b4 creature:11519 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 4/4"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

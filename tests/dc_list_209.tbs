@@ -1,0 +1,98 @@
+name    mod-dungeon-challenge: the boss list of Zul'Farrak (209) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 209 1
+expect output has "starting"
+waitfor gm map 209 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 209 level 1"
+expect output has "bosses 0/7"
+
+log place 1 - Hydromancer Velratha (7795)
+do gm goto 1698.2 1210.7 9.9
+wait 2s
+pick b1 creature:7795 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Antu'sul (8127)
+do gm goto 1815.8 670.4 15.5
+wait 2s
+pick b2 creature:8127 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Theka the Martyr (7272)
+do gm goto 1778.0 859.7 9.4
+wait 2s
+pick b3 creature:7272 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Witch Doctor Zum'rah (7271)
+do gm goto 1912.2 1016.1 12.1
+wait 2s
+pick b4 creature:7271 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 7 - Chief Ukorz Sandscalp (7267)
+do gm goto 1727.5 1017.4 55.4
+wait 2s
+pick b7 creature:7267 near gm
+require b7 exists
+do gm target b7
+as gm .die
+waitfor b7 dead timeout 5s
+wait 1s
+
+log place 5 - Nekrum Gutchewer (7796), brought in by its event: a summon stands in for it
+as gm .npc add temp 7796
+wait 2s
+pick b5 creature:7796 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log place 6 - Shadowpriest Sezz'ziz (7275), brought in by its event: a summon stands in for it
+as gm .npc add temp 7275
+wait 2s
+pick b6 creature:7275 near gm
+require b6 exists
+do gm target b6
+as gm .die
+waitfor b6 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 7/7"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

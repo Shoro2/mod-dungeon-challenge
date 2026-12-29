@@ -12,7 +12,7 @@ damage and add affixes; completed runs pay gold, Paragon XP and items and are re
   prepared statements that live in the fork's core database layer.
 - **mod-paragon** (`ParagonUtils.h`, Paragon XP rewards) must be in `modules/`; the module does not compile without it.
 - **AIO** (Rochet2) on a Lua engine such as `mod-ale`. The window, tracker, counter HUD and run summary
-  are AIO addons; the two scripts in `lua_scripts/` must be deployed (see Installation).
+  are AIO addons; the three scripts in `lua_scripts/` must be deployed (see Installation).
 - **Affix spells 900050-900060** must exist in Spell.dbc on server and client (they are DBC aura spells
   and are not created by the SQL files): Speedy, Immolation Aura, CC Immunity, Hell Touched (aura and
   debuff), Damage Reduction, Big Boy, Bigger Boy, Heavy Hits, Lil' Bro, Call for Help. Without them the
@@ -30,8 +30,10 @@ damage and add affixes; completed runs pay gold, Paragon XP and items and are re
 - **Records**: leaderboard, history, bests, per-boss snapshots with the **fight time** of each boss
 - **Runs survive a restart**: a run in progress is saved (`dungeon_challenge_active`) and comes back when a
   participant enters its instance; the downtime counts against the timer
-- **Low-level dungeons lifted to level 80** (`dungeon_challenge_scale.uplift_level`), e.g. the Turtle dungeons
-- **UI**: the Dungeon Challenge Stone opens an AIO window (dungeon/level choice, leaderboard, records), a run
+- **Low-level dungeons lifted to level 80** (`dungeon_challenge_scale.uplift_level`): 16 Burning Crusade and 27 Classic
+  challenges; the large Classic dungeons are split into wings, each a challenge of its own
+- **UI**: the Dungeon Challenge Stone or `/dc` opens an AIO window with search, categories, filters and favourites;
+  one page per dungeon shows level, affixes, bosses, rewards, leaderboard, own runs and boss records. Plus a run
   tracker, a mob counter HUD and a run-end summary; the NPC 500000 offers the same through gossip menus
 
 ## Supported Dungeons
@@ -41,6 +43,15 @@ The 16 WotLK dungeons below are enabled by default. The SQL also registers the F
 server that has those maps, so disable the rows otherwise
 (`UPDATE dungeon_challenge_dungeons SET enabled = 0 WHERE map_id >= 738 OR map_id IN (35, 800, 802, 808, 815);`).
 Low-level dungeons are lifted to level 80 through `dungeon_challenge_scale.uplift_level`.
+
+Also enabled, with a fixed boss list each (`dungeon_challenge_boss`):
+
+- **Burning Crusade (16):** every five-player dungeon of Outland, the Caverns of Time and Magisters' Terrace. Keys,
+  quests and attunements do not apply to a challenge.
+- **Classic (27):** Ragefire Chasm, Wailing Caverns, The Deadmines, Shadowfang Keep, Blackfathom Deeps, The Stockade,
+  Gnomeregan, Razorfen Kraul, Razorfen Downs, Uldaman, Zul'Farrak, Maraudon, Sunken Temple, Scholomance, and in wings
+  Scarlet Monastery (4), Blackrock Depths (2), Blackrock Spire (2), Stratholme (2) and Dire Maul (3). Doors whose key
+  lies outside a wing are open during its run (`dungeon_challenge_door`).
 
 | Dungeon | Timer |
 |---------|-------|
@@ -78,9 +89,8 @@ make -j$(nproc) && make install
    Stone 500002, the Lightning Sphere 500100, the chat commands and all `dungeon_challenge_*` tables).
 3. **Configuration:** copy `conf/mod_dungeon_challenge.conf.dist` to your `configs/modules/` folder as
    `mod_dungeon_challenge.conf` and adjust it (see Configuration).
-4. **Lua/AIO:** copy both files from `lua_scripts/` into the server's `lua_scripts/Dungeon_Challenge/` folder
-   (the server script registers the addon by that path). The Lua configuration block at the top of
-   `dungeon_challenge_server.lua` must match the `.conf` values.
+4. **Lua/AIO:** copy the three files from `lua_scripts/` into the server's `lua_scripts/Dungeon_Challenge/` folder
+   (the server script registers the two client files by that path). They read their settings from the `.conf`.
 5. Start the worldserver. The log should show lines such as
    `mod-dungeon-challenge: Configuration loaded ...` and `Loaded N dungeons from database.`
 
@@ -172,9 +182,11 @@ Via the NPC:
 | Table | What it tunes |
 |-------|---------------|
 | `dungeon_challenge_affix` | each affix: on/off, minimum level, mob or run affix, weekly rotation, two numbers (`value1`/`value2`, see the seed SQL) |
-| `dungeon_challenge_scale` | per dungeon: trash and boss health/damage factors, and the uplift level for low-level dungeons |
+| `dungeon_challenge_scale` | per dungeon: trash and boss health/damage factors, extra factors for melee hits, and the uplift level for low-level dungeons; a wing without a row uses the row of its map |
 | `dungeon_challenge_reward` | items per level band for a completed run (count doubled in time) |
 | `dungeon_challenge_boss_entry` | creatures that count as a boss below rank 3 |
+| `dungeon_challenge_boss` | the bosses of each dungeon in order, as the window shows them; with `listed_bosses = 1` on the dungeon exactly these count, one per `position` (0 = scaled as a boss, not counted) |
+| `dungeon_challenge_door` | doors that stand open during a run |
 
 ## Commands
 
@@ -221,6 +233,10 @@ INSERT INTO `dungeon_challenge_dungeons`
 (`map_id`, `name`, `entrance_x`, `entrance_y`, `entrance_z`, `entrance_o`, `timer_minutes`, `boss_count`)
 VALUES (999, 'My Custom Dungeon', 100.0, 200.0, 50.0, 0.0, 30, 4);
 ```
+
+`map_id` is a dungeon id: the map id, plus 10000 per wing when one map holds several challenges (10999 and 20999 are
+two wings of map 999). `category` (1 Wrath, 2 Burning Crusade, 3 Classic, 4 Forgotten Land, 5 Turtle WoW, 6 Delves),
+`picture` and `icon` decide how the window shows it.
 
 ## Troubleshooting
 

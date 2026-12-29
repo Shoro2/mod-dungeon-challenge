@@ -47,6 +47,25 @@ qualified no-transition SecretMgr/TOTP path in addition to updater/realm guards.
 Deployed Hell Touched description drift is preserved; do not deploy this whole
 source Lua blindly. The accepted snapshot4112 product is unchanged.
 
+## Dungeon ids, boss lists and the window (2026-12-29)
+
+- **Dungeon id = map id + 10000 per wing** (`DUNGEON_WING_STEP`, `GetDungeonMapId`): 10189-40189 are the four wings of
+  map 189. Every `map_id` column of this module's tables, world and characters, holds a dungeon id, except
+  `dungeon_challenge_spell_override`. `ChallengeRun` has both `dungeonId` and `mapId`.
+- **Listed dungeons** (`listed_bosses = 1`, all Classic and Burning Crusade): `dungeon_challenge_boss` is the rule. One
+  credit per position, when the last living creature of that position dies, however it dies. `ChallengeRun::bossMask` is
+  saved with the run (`dungeon_challenge_active.boss_mask`). Every other dungeon keeps rank 3 / boss flag /
+  `dungeon_challenge_boss_entry`; its list is for display only.
+- **Boss credit** sits in `DungeonChallengeUnitScript::OnUnitDeath` -> `CreditBossKill`, not in `OnPlayerCreatureKill`.
+- **The tracker counts nothing.** C++ sends addon whispers with the prefix `FLDC`: `BOSS;position;killed;total;elapsed;fight;name`,
+  `DEATH;count;penalty`, `DONE;effective;inTime`.
+- **Entry requirements** do not apply to a start (`OnPlayerNotAvoidSatisfy`, `MayEnterForChallenge`).
+- **Two client files** because Lua 5.1 allows 200 locals per chunk; AIO loads them by name, tracker before window.
+- **Settings** in Lua come from the `.conf` (`Setting()` / `GetConfigValue`); nothing is mirrored any more.
+- `tests/dc_list_<map>[_<wing>].tbs`: one boss-list run per Classic and Burning Crusade challenge.
+
+Where the older sections below say otherwise, this one is right.
+
 ## Module Overview
 
 **mod-dungeon-challenge** is an AzerothCore 3.3.5a module that implements a Mythic+-style dungeon challenge system. Players click a **Dungeon Challenge Stone** (GameObject) to select a dungeon and difficulty level (1-100) via a **Lua gossip UI**, are teleported (solo or group), and must defeat all bosses within a timer. ~15% of dungeon mobs receive ALL available affixes for the current difficulty level (every 10 levels adds +1 affix to the pool).
@@ -74,8 +93,8 @@ mod-dungeon-challenge/
 │       └── 00_dungeon_challenge_characters.sql  # Leaderboard, history, snapshots, pending
 ├── lua_scripts/
 │   ├── dungeon_challenge_server.lua            # AIO server: data loading, handlers, GO gossip
-│   ├── dungeon_challenge_ui.lua                # AIO client: WoW UI frames (sent to client via AIO)
-│   └── dungeon_challenge_gameobject.lua        # [DEPRECATED] Old gossip-based UI
+│   ├── dungeon_challenge_tracker.lua           # AIO client 1 of 2: run tracker, counters, summary, message table
+│   └── dungeon_challenge_ui.lua                # AIO client 2 of 2: the window
 ├── src/
 │   ├── DungeonChallenge.h                      # Header: All data structures + manager + DataMap
 │   ├── DungeonChallenge.cpp                    # Singleton manager implementation
@@ -114,9 +133,8 @@ mod-dungeon-challenge/
 |------|------|---------|
 | `lua_scripts/dungeon_challenge_server.lua` | Server | AIO server script: loads dungeon data from DB, registers AIO handlers for client requests (leaderboard, my runs, snapshots, start challenge), sends initial data on login via `AIO.AddOnInit`, handles GameObject gossip → opens client UI, **tracks active runs** and sends real-time updates (RunStart, BossKilled, DeathUpdate, RunCompleted, RunEnd) to client tracker via Eluna hooks, **runs a per-instance mob scanner** (1s `CreateLuaEvent`) that pushes `MobCounters` (pulled / spawns left / total) on change |
 | `lua_scripts/dungeon_challenge_ui.lua` | Client | AIO client addon (sent to WoW client): creates a full UI frame with tabs (Dungeons, Leaderboard, My Runs, Records), dungeon/difficulty selection, confirm panel, **active run tracker** (timer, bosses, deaths, affixes, +2/+3 thresholds), **top-center mob counter HUD** (mobs pulled + total spawns left), slash commands `/dc`, `/dc tracker` and `/dc counters`. All UI is rendered as native WoW frames. |
-| `lua_scripts/dungeon_challenge_gameobject.lua` | Server | **[DEPRECATED]** Old gossip-menu-based UI. Replaced by the AIO scripts above. |
 
-**AIO Architecture**: The server script registers the client file via `AIO.AddAddon()`. On login, dungeon data, affix data, and config are sent to the client via `AIO.AddOnInit()`. The client creates WoW frames for the UI. Server-client communication uses `AIO.Msg():Add():Send()` pattern. The `dungeon_challenge_pending` DB table is still used for Lua→C++ challenge handoff.
+**AIO Architecture**: The server script registers both client files via `AIO.AddAddon()`; nothing is sent at login, the window asks for the list when it first opens. The client creates WoW frames for the UI. Server-client communication uses `AIO.Msg():Add():Send()` pattern. The `dungeon_challenge_pending` DB table is still used for Lua→C++ challenge handoff.
 
 ### Design Patterns
 
@@ -214,8 +232,8 @@ Client detects end-of-run → AIO RequestRunEnd → Lua ShowRunSummary (splits +
 | `DungeonChallenge.DeathPenaltySeconds` | 15 | Time penalty per death (seconds) |
 | `DungeonChallenge.GameObjectEntry` | 500002 | GameObject entry for the Dungeon Challenge Stone |
 | `DungeonChallenge.ParagonXPPerLevel` | 10 | Paragon XP per difficulty level (doubled if in time) |
-| `DungeonChallenge.SummarySeconds` | 30 | Run-end summary / auto-leave countdown (seconds). Mirror in Lua `CONFIG.SUMMARY_SECONDS` |
-| `DungeonChallenge.DeathEndsRunMode` | 0 | 0 = wipe ends run, 1 = any death. Mirror in Lua `CONFIG.DEATH_ENDS_RUN` |
+| `DungeonChallenge.SummarySeconds` | 30 | Run-end summary / auto-leave countdown (seconds). |
+| `DungeonChallenge.DeathEndsRunMode` | 0 | 0 = wipe ends run, 1 = any death. |
 | `DungeonChallenge.FallbackSeconds` | 40 | Server safety teleport-home/reset if the client add-on is absent (must be > SummarySeconds) |
 
 ## Scaling Formulas
@@ -309,7 +327,9 @@ Every 10 levels adds +1 affix to the pool. Selected mobs receive ALL available a
 |-------|---------|
 | `dungeon_challenge_dungeons` | Dungeon definitions (MapID, entrance, timer, bosses). Entrance coords mirror the `areatrigger_teleport` entrance rows — the same source the RDF teleport uses (`LFGMgr::LoadLFGDungeons` → `GetMapEntranceTrigger`). The seed SQL uses no `DROP TABLE` so an updater re-apply keeps later-added rows (e.g. FL dungeons). Both loaders (C++ and Lua) only read rows with `enabled = 1` — new dungeons can be staged disabled |
 | `dungeon_challenge_spell_override` | Per-spell damage tuning (spellId, mapId, modPct, dotModPct) |
-| `dungeon_challenge_boss_group` | Multi-mob encounters counted as ONE boss (creature_entry, map_id, group_id). C++ grants the boss credit when the LAST living group member dies; the Lua tracker ticks the group on its first member kill. Seeded: Malachar trio in FL Ak'Tazia (80260-80262 / 84260-84262) |
+| `dungeon_challenge_boss_group` | Multi-mob encounters counted as ONE boss (creature_entry, map_id, group_id). C++ grants the boss credit when the LAST living group member dies; the Lua tracker is told by C++. Seeded: Malachar trio in FL Ak'Tazia (80260-80262 / 84260-84262) |
+| `dungeon_challenge_boss` | (map_id = dungeon id, creature_entry, position, end_boss, name): boss list per dungeon; the rule where `dungeon_challenge_dungeons.listed_bosses` = 1 |
+| `dungeon_challenge_door` | (map_id = dungeon id, gameobject_entry): doors opened for a run |
 | `creature_template` (Entry 500000) | Challenge NPC (fallback) |
 | `gameobject_template` (Entry 500002) | Dungeon Challenge Stone (primary interaction) |
 

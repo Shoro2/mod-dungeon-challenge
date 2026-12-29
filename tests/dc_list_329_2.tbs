@@ -1,0 +1,88 @@
+name    mod-dungeon-challenge: the boss list of Stratholme: Service Entrance (20329) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 20329 1
+expect output has "starting"
+waitfor gm map 329 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 20329 level 1"
+expect output has "bosses 0/6"
+
+log place 1 - Baroness Anastari (10436)
+do gm goto 3855.3 -3715.8 148.7
+wait 2s
+pick b1 creature:10436 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Nerub'enkan (10437)
+do gm goto 3855.0 -3528.8 144.8
+wait 2s
+pick b2 creature:10437 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Maleki the Pallid (10438)
+do gm goto 4035.8 -3647.8 136.2
+wait 2s
+pick b3 creature:10438 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Magistrate Barthilas (10435)
+do gm goto 3663.2 -3619.1 138.5
+wait 2s
+pick b4 creature:10435 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 6 - Baron Rivendare (10440)
+do gm goto 4035.8 -3336.3 115.6
+wait 2s
+pick b6 creature:10440 near gm
+require b6 exists
+do gm target b6
+as gm .die
+waitfor b6 dead timeout 5s
+wait 1s
+
+log place 5 - Ramstein the Gorger (10439), brought in by its event: a summon stands in for it
+as gm .npc add temp 10439
+wait 2s
+pick b5 creature:10439 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 6/6"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

@@ -89,7 +89,6 @@
 #       Affixes drawn each week from the weekly pool (dungeon_challenge_affix
 #       rows with weekly = 1). The pool turns like a wheel on Wednesday
 #       00:00 UTC; affixes with weekly = 0 are always on from their level.
-#       Mirror in Lua WEEKLY_AFFIX_COUNT (the UI's affix list).
 #       Default: 2
 #
 #    DungeonChallenge.RestoreWindowMinutes

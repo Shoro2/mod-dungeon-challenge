@@ -1,0 +1,128 @@
+name    mod-dungeon-challenge: the boss list of Scholomance (289) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 289 1
+expect output has "starting"
+waitfor gm map 289 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 289 level 1"
+expect output has "bosses 0/10"
+
+log place 1 - Jandice Barov (10503)
+do gm goto 268.2 73.6 96.4
+wait 2s
+pick b1 creature:10503 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Rattlegore (11622)
+do gm goto 137.1 171.7 96.5
+wait 2s
+pick b2 creature:11622 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Ras Frostwhisper (10508)
+do gm goto -25.1 141.3 84.4
+wait 2s
+pick b3 creature:10508 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Instructor Malicia (10505)
+do gm goto 86.7 -2.0 85.8
+wait 2s
+pick b4 creature:10505 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 5 - Doctor Theolen Krastinov (11261)
+do gm goto 182.2 -95.4 85.8
+wait 2s
+pick b5 creature:11261 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log place 6 - Lorekeeper Polkelt (10901)
+do gm goto 274.9 1.3 85.8
+wait 2s
+pick b6 creature:10901 near gm
+require b6 exists
+do gm target b6
+as gm .die
+waitfor b6 dead timeout 5s
+wait 1s
+
+log place 7 - The Ravenian (10507)
+do gm goto 103.3 -1.7 75.7
+wait 2s
+pick b7 creature:10507 near gm
+require b7 exists
+do gm target b7
+as gm .die
+waitfor b7 dead timeout 5s
+wait 1s
+
+log place 8 - Lord Alexei Barov (10504)
+do gm goto 178.7 -91.0 71.4
+wait 2s
+pick b8 creature:10504 near gm
+require b8 exists
+do gm target b8
+as gm .die
+waitfor b8 dead timeout 5s
+wait 1s
+
+log place 9 - Lady Illucia Barov (10502)
+do gm goto 266.0 0.9 75.8
+wait 2s
+pick b9 creature:10502 near gm
+require b9 exists
+do gm target b9
+as gm .die
+waitfor b9 dead timeout 5s
+wait 1s
+
+log place 10 - Darkmaster Gandling (1853)
+do gm goto 180.8 -5.4 76.1
+wait 2s
+pick b10 creature:1853 near gm
+require b10 exists
+do gm target b10
+as gm .die
+waitfor b10 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 10/10"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

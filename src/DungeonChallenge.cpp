@@ -847,7 +847,7 @@ void DungeonChallengeMgr::CompleteRun(ChallengeRun* run)
     SendTrackerMessage(run, fmt::format("DONE;{};{}", run->GetEffectiveElapsed(), run->IsTimedOut() ? 0 : 1));
 }
 
-// The tracker of the client window (lua_scripts/dungeon_challenge_ui.lua) counts
+// The tracker of the client window (lua_scripts/dungeon_challenge_tracker.lua) counts
 // nothing itself: only this module knows which kills and deaths count.
 void DungeonChallengeMgr::SendTrackerMessage(ChallengeRun const* run, std::string const& payload) const
 {

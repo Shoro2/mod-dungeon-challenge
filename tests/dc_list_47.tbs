@@ -1,0 +1,88 @@
+name    mod-dungeon-challenge: the boss list of Razorfen Kraul (47) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 47 1
+expect output has "starting"
+waitfor gm map 47 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 47 level 1"
+expect output has "bosses 0/6"
+
+log place 1 - Roogug (6168)
+do gm goto 2143.0 1581.6 80.9
+wait 2s
+pick b1 creature:6168 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Aggem Thorncurse (4424)
+do gm goto 2082.3 1463.5 73.7
+wait 2s
+pick b2 creature:4424 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Overlord Ramtusk (4420)
+do gm goto 2203.1 1640.0 86.4
+wait 2s
+pick b3 creature:4420 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Agathelos the Raging (4422)
+do gm goto 1994.4 1976.4 63.8
+wait 2s
+pick b4 creature:4422 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 5 - Death Speaker Jargba (4428)
+do gm goto 2146.4 1411.2 74.5
+wait 2s
+pick b5 creature:4428 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log place 6 - Charlga Razorflank (4421)
+do gm goto 2190.4 1864.3 79.6
+wait 2s
+pick b6 creature:4421 near gm
+require b6 exists
+do gm target b6
+as gm .die
+waitfor b6 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 6/6"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

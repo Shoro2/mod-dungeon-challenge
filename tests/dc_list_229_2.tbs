@@ -1,0 +1,68 @@
+name    mod-dungeon-challenge: the boss list of Upper Blackrock Spire (20229) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 20229 1
+expect output has "starting"
+waitfor gm map 229 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 20229 level 1"
+expect output has "bosses 0/4"
+
+log place 1 - Pyroguard Emberseer (9816)
+do gm goto 144.4 -258.0 96.9
+wait 2s
+pick b1 creature:9816 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Warchief Rend Blackhand (10429)
+do gm goto 159.3 -443.6 122.6
+wait 2s
+pick b2 creature:10429 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - The Beast (10430)
+do gm goto 124.2 -563.8 107.9
+wait 2s
+pick b3 creature:10430 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - General Drakkisath (10363)
+do gm goto 36.5 -286.0 111.5
+wait 2s
+pick b4 creature:10363 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 4/4"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

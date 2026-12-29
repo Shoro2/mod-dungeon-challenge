@@ -1,0 +1,58 @@
+name    mod-dungeon-challenge: the boss list of The Steamvault (545) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 545 1
+expect output has "starting"
+waitfor gm map 545 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 545 level 1"
+expect output has "bosses 0/3"
+
+log place 1 - Hydromancer Thespia (17797)
+do gm goto 88.4 -316.1 -7.3
+wait 2s
+pick b1 creature:17797 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Mekgineer Steamrigger (17796)
+do gm goto -330.1 -121.5 -7.5
+wait 2s
+pick b2 creature:17796 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Warlord Kalithresh (17798)
+do gm goto -95.4 -552.0 8.8
+wait 2s
+pick b3 creature:17798 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 3/3"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

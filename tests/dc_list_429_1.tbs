@@ -1,0 +1,68 @@
+name    mod-dungeon-challenge: the boss list of Dire Maul: East (10429) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 10429 1
+expect output has "starting"
+waitfor gm map 429 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 10429 level 1"
+expect output has "bosses 0/4"
+
+log place 1 - Zevrim Thornhoof (11490)
+do gm goto -35.0 -448.0 -37.4
+wait 2s
+pick b1 creature:11490 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Hydrospawn (13280)
+do gm goto 4.6 -438.4 -59.5
+wait 2s
+pick b2 creature:13280 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Lethtendris (14327)
+do gm goto -5.5 -441.1 16.9
+wait 2s
+pick b3 creature:14327 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Alzzin the Wildshaper (11492)
+do gm goto 274.8 -427.3 -119.5
+wait 2s
+pick b4 creature:11492 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 4/4"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

@@ -1,0 +1,78 @@
+name    mod-dungeon-challenge: the boss list of The Botanica (553) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 553 1
+expect output has "starting"
+waitfor gm map 553 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 553 level 1"
+expect output has "bosses 0/5"
+
+log place 1 - Commander Sarannis (17976)
+do gm goto 151.0 296.0 -4.1
+wait 2s
+pick b1 creature:17976 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - High Botanist Freywinn (17975)
+do gm goto 116.3 455.6 -4.4
+wait 2s
+pick b2 creature:17975 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Thorngrin the Tender (17978)
+do gm goto 4.9 596.6 -14.6
+wait 2s
+pick b3 creature:17978 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Laj (17980)
+do gm goto -204.1 391.2 -10.7
+wait 2s
+pick b4 creature:17980 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 5 - Warp Splinter (17977)
+do gm goto 63.8 391.9 -27.4
+wait 2s
+pick b5 creature:17977 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 5/5"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

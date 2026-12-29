@@ -1,0 +1,148 @@
+name    mod-dungeon-challenge: the boss list of Blackrock Depths: Upper City (20230) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 20230 1
+expect output has "starting"
+waitfor gm map 230 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 20230 level 1"
+expect output has "bosses 0/6"
+
+log place 1 - General Angerforge (9033)
+do gm goto 652.4 21.4 -59.5
+wait 2s
+pick b1 creature:9033 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Golem Lord Argelmach (8983)
+do gm goto 846.8 16.3 -53.1
+wait 2s
+pick b2 creature:8983 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Ambassador Flamelash (9156)
+do gm goto 1009.8 -239.0 -60.8
+wait 2s
+pick b3 creature:9156 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - The Seven (9035)
+do gm goto 1215.0 -220.7 -85.1
+wait 2s
+pick b4 creature:9035 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 4 -  (9034)
+do gm goto 1246.2 -190.0 -85.1
+wait 2s
+pick b5 creature:9034 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log place 4 -  (9036)
+do gm goto 1272.3 -199.8 -85.1
+wait 2s
+pick b6 creature:9036 near gm
+require b6 exists
+do gm target b6
+as gm .die
+waitfor b6 dead timeout 5s
+wait 1s
+
+log place 4 -  (9037)
+do gm goto 1226.7 -246.1 -85.1
+wait 2s
+pick b7 creature:9037 near gm
+require b7 exists
+do gm target b7
+as gm .die
+waitfor b7 dead timeout 5s
+wait 1s
+
+log place 4 -  (9038)
+do gm goto 1286.6 -253.3 -77.6
+wait 2s
+pick b8 creature:9038 near gm
+require b8 exists
+do gm target b8
+as gm .die
+waitfor b8 dead timeout 5s
+wait 1s
+
+log place 4 -  (9039)
+do gm goto 1281.1 -282.2 -77.6
+wait 2s
+pick b9 creature:9039 near gm
+require b9 exists
+do gm target b9
+as gm .die
+waitfor b9 dead timeout 5s
+wait 1s
+
+log place 4 -  (9040)
+do gm goto 1236.5 -291.5 -77.6
+wait 2s
+pick b10 creature:9040 near gm
+require b10 exists
+do gm target b10
+as gm .die
+waitfor b10 dead timeout 5s
+wait 1s
+
+log place 5 - Magmus (9938)
+do gm goto 1380.7 -659.3 -91.5
+wait 2s
+pick b11 creature:9938 near gm
+require b11 exists
+do gm target b11
+as gm .die
+waitfor b11 dead timeout 5s
+wait 1s
+
+log place 6 - Emperor Dagran Thaurissan (9019)
+do gm goto 1380.2 -831.6 -87.1
+wait 2s
+pick b12 creature:9019 near gm
+require b12 exists
+do gm target b12
+as gm .die
+waitfor b12 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 6/6"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

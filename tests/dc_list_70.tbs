@@ -1,0 +1,88 @@
+name    mod-dungeon-challenge: the boss list of Uldaman (70) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 70 1
+expect output has "starting"
+waitfor gm map 70 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 70 level 1"
+expect output has "bosses 0/6"
+
+log place 1 - Revelosh (6910)
+do gm goto -225.6 161.2 -44.0
+wait 2s
+pick b1 creature:6910 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Ironaya (7228)
+do gm goto -235.7 309.6 -47.1
+wait 2s
+pick b2 creature:7228 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Ancient Stone Keeper (7206)
+do gm goto -38.4 221.3 -47.9
+wait 2s
+pick b3 creature:7206 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Galgann Firehammer (7291)
+do gm goto -10.4 414.7 -46.4
+wait 2s
+pick b4 creature:7291 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 5 - Grimlok (4854)
+do gm goto 56.7 455.3 -40.5
+wait 2s
+pick b5 creature:4854 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log place 6 - Archaedas (2748)
+do gm goto 104.3 272.3 -51.2
+wait 2s
+pick b6 creature:2748 near gm
+require b6 exists
+do gm target b6
+as gm .die
+waitfor b6 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 6/6"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5
