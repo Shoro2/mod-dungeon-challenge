@@ -837,7 +837,7 @@ local function StopMobScanner(instanceId)
     end
 end
 
-local function ScanInstanceMobs(instanceId, mapId)
+local function ScanInstanceMobs(instanceId, mapId, isWing)
     if not mobScanners[instanceId] then return end
 
     -- The map is re-fetched every tick; the instance may be gone already
@@ -855,8 +855,9 @@ local function ScanInstanceMobs(instanceId, mapId)
 
     -- Regular spawn population: alive / all DB-spawned mobs.
     -- GetCreatures() is keyed by spawn id — pairs, never ipairs/#.
+    -- A wing shares its map with the other wings: no total there (0).
     local left, total = 0, 0
-    for _, c in pairs(map:GetCreatures()) do
+    for _, c in pairs(isWing and {} or map:GetCreatures()) do
         if IsCountableMob(c) then
             total = total + 1
             if c:IsAlive() then
@@ -890,12 +891,12 @@ local function ScanInstanceMobs(instanceId, mapId)
     end
 end
 
-local function StartMobScanner(instanceId, mapId)
+local function StartMobScanner(instanceId, mapId, dungeonId)
     if mobScanners[instanceId] then return end
     local scan = {}
     mobScanners[instanceId] = scan
     scan.eventId = CreateLuaEvent(function()
-        ScanInstanceMobs(instanceId, mapId)
+        ScanInstanceMobs(instanceId, mapId, dungeonId ~= mapId)
     end, MOB_SCAN_INTERVAL_MS, 0)  -- repeats = 0: run until removed
 end
 
@@ -958,7 +959,7 @@ local function TryRestoreTracking(player)
 
     SendRunStart(player, run, { elapsed = math.max(0, os.time() - run.startTime), killed = q:GetUInt32(5),
         deaths = q:GetUInt32(3), penalty = q:GetUInt32(4) }, BossKillsOf(dungeon, instanceId, guid, run.startTime))
-    StartMobScanner(instanceId, run.mapId)
+    StartMobScanner(instanceId, run.mapId, run.dungeon.id)
 end
 
 -- Detect dungeon entry: start run timer + send RunStart to client
@@ -992,7 +993,7 @@ RegisterPlayerEvent(28, function(event, player)  -- PLAYER_EVENT_ON_MAP_CHANGE
             -- Late joiners/reconnects get the current values immediately —
             -- the scanner itself only pushes on change.
             local instanceId = player:GetInstanceId()
-            StartMobScanner(instanceId, run.mapId)
+            StartMobScanner(instanceId, run.mapId, run.dungeon.id)
             local scan = mobScanners[instanceId]
             if scan and scan.total then
                 AIO.Handle(player, "DungeonChallenge", "MobCounters",

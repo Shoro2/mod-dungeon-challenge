@@ -311,9 +311,11 @@ local function UpdateCounterDisplay(pulled, left, total)
     local pulledColor = (pulled or 0) > 0 and "|cffff8000" or "|cff00ff00"
     cntPulled:SetText(string.format(
         "Mobs pulled: %s%d|r", pulledColor, pulled or 0))
-    cntSpawns:SetText(string.format(
-        "Total mob spawns left: |cff00ff00%d|r|cffaaaaaa/%d|r",
-        left or 0, total or 0))
+    -- No total (0) on a wing: its map holds the other wings' mobs as well
+    local hasTotal = (total or 0) > 0
+    cntSpawns:SetText(hasTotal and string.format(
+        "Total mob spawns left: |cff00ff00%d|r|cffaaaaaa/%d|r", left or 0, total) or "")
+    CounterFrame:SetHeight(hasTotal and 46 or 30)
 end
 
 -- ============================================================================
@@ -380,7 +382,7 @@ end)
 -- Format a "delta vs best" line: green if faster, red if slower, grey if no record.
 local function FmtDelta(label, best, cur)
     if not best or best <= 0 then
-        return string.format("%s: |cffaaaaaa(no record)|r", label)
+        return string.format("%s: |cff00ff00first clear|r", label)
     end
     local d = cur - best
     if d < 0 then
@@ -598,8 +600,7 @@ DC_ClientHandlers.ShowRunSummary = function(player, outcome, dungeonName, diffic
     sumStats:SetText(table.concat(stats, "\n"))
 
     -- Size the frame to its content
-    local bodyLines = math.max(1, #lines) + #stats
-    SummaryFrame:SetHeight(56 + bodyLines * 14 + 78)
+    SummaryFrame:SetHeight(56 + sumBosses:GetHeight() + 8 + sumStats:GetHeight() + 78)
 
     -- Start the client-driven countdown (drives the auto-leave at 0)
     summaryLeaveSent = false
