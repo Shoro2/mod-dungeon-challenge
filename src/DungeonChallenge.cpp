@@ -99,7 +99,7 @@ void DungeonChallengeMgr::LoadDungeonData()
 {
     _dungeons.clear();
 
-    QueryResult result = WorldDatabase.Query("SELECT map_id, name, entrance_x, entrance_y, entrance_z, entrance_o, timer_minutes, boss_count, raid_difficulty FROM dungeon_challenge_dungeons WHERE enabled = 1");
+    QueryResult result = WorldDatabase.Query("SELECT map_id, name, entrance_x, entrance_y, entrance_z, entrance_o, timer_minutes, boss_count, raid_difficulty, listed_bosses FROM dungeon_challenge_dungeons WHERE enabled = 1 ORDER BY category, name");
     if (!result)
     {
         LOG_WARN("module", ">> mod-dungeon-challenge: No dungeon data found in dungeon_challenge_dungeons table. Using defaults.");
@@ -134,7 +134,7 @@ void DungeonChallengeMgr::LoadDungeonData()
     {
         Field* fields = result->Fetch();
         DungeonInfo info;
-        info.mapId         = fields[0].Get<uint32>();
+        info.dungeonId     = fields[0].Get<uint32>();
         info.name          = fields[1].Get<std::string>();
         info.entranceX     = fields[2].Get<float>();
         info.entranceY     = fields[3].Get<float>();
@@ -145,6 +145,7 @@ void DungeonChallengeMgr::LoadDungeonData()
         info.raidDifficulty = fields[8].Get<uint8>();
         if (info.raidDifficulty > RAID_DIFFICULTY_25MAN_HEROIC)
             info.raidDifficulty = RAID_DIFFICULTY_10MAN_NORMAL;
+        info.listedBosses   = fields[9].Get<uint8>() != 0;
         _dungeons.push_back(info);
     } while (result->NextRow());
 
@@ -211,7 +212,7 @@ void DungeonChallengeMgr::LoadScales()
     _scales.clear();
 
     QueryResult result = WorldDatabase.Query(
-        "SELECT map_id, trash_health, trash_damage, boss_health, boss_damage, uplift_level FROM dungeon_challenge_scale");
+        "SELECT map_id, trash_health, trash_damage, boss_health, boss_damage, uplift_level, trash_melee, boss_melee FROM dungeon_challenge_scale");
     if (!result)
     {
         LOG_INFO("module", ">> mod-dungeon-challenge: No dungeon scale factors defined.");
@@ -227,6 +228,8 @@ void DungeonChallengeMgr::LoadScales()
         scale.bossHealth  = std::max(0.01f, fields[3].Get<float>());
         scale.bossDamage  = std::max(0.0f, fields[4].Get<float>());
         scale.upliftLevel = fields[5].Get<uint8>();
+        scale.trashMelee  = std::max(0.0f, fields[6].Get<float>());
+        scale.bossMelee   = std::max(0.0f, fields[7].Get<float>());
         _scales[fields[0].Get<uint32>()] = scale;
     } while (result->NextRow());
 
@@ -280,13 +283,88 @@ void DungeonChallengeMgr::LoadBossEntries()
     LOG_INFO("module", ">> mod-dungeon-challenge: Loaded {} extra boss entries.", _bossEntries.size());
 }
 
+// World `dungeon_challenge_boss` names the bosses of every dungeon for the
+// window. For a dungeon with listed_bosses = 1 it is also the rule: exactly
+// these creatures count, once per position, however they die. The others keep
+// the older rule (rank 3, dungeon boss flag or dungeon_challenge_boss_entry).
+void DungeonChallengeMgr::LoadListedBosses()
+{
+    _listedBosses.clear();
+    _shownBosses.clear();
+
+    uint32 count = 0;
+    if (QueryResult result = WorldDatabase.Query("SELECT map_id, creature_entry, position FROM dungeon_challenge_boss"))
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+            uint32 dungeonId = fields[0].Get<uint32>();
+            uint32 entry     = fields[1].Get<uint32>();
+            uint8 position   = fields[2].Get<uint8>();
+            _shownBosses[dungeonId][entry] = position;
+            DungeonInfo const* info = GetDungeonInfo(dungeonId);
+            if (!info || !info->listedBosses)
+                continue;
+            if (position > 64 || !sObjectMgr->GetCreatureTemplate(entry))
+            {
+                LOG_ERROR("module", ">> mod-dungeon-challenge: dungeon_challenge_boss creature {} (dungeon {}, position {}) does not exist or its position is above 64, skipped.",
+                    entry, dungeonId, uint32(position));
+                continue;
+            }
+            // Position 0: a boss for the scaling and the affixes that is not
+            // counted itself (the first form of an encounter).
+            _listedBosses[dungeonId][entry] = position;
+            _bossEntries.insert(entry);
+            ++count;
+        } while (result->NextRow());
+    }
+
+    // The list, not the boss_count column, says how many bosses end the run.
+    for (DungeonInfo& info : _dungeons)
+    {
+        if (!info.listedBosses)
+            continue;
+        std::unordered_set<uint8> positions;
+        for (auto const& [entry, position] : _listedBosses[info.dungeonId])
+            if (position)
+                positions.insert(position);
+        if (positions.empty())
+            LOG_ERROR("module", ">> mod-dungeon-challenge: dungeon {} ({}) has listed_bosses = 1 but no counted row in dungeon_challenge_boss.",
+                info.dungeonId, info.name);
+        else
+            info.totalCreatures = uint32(positions.size());
+    }
+
+    LOG_INFO("module", ">> mod-dungeon-challenge: Loaded {} listed bosses.", count);
+}
+
+void DungeonChallengeMgr::LoadStartDoors()
+{
+    _startDoors.clear();
+
+    uint32 count = 0;
+    if (QueryResult result = WorldDatabase.Query("SELECT map_id, gameobject_entry FROM dungeon_challenge_door"))
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+            _startDoors[fields[0].Get<uint32>()].insert(fields[1].Get<uint32>());
+            ++count;
+        } while (result->NextRow());
+    }
+
+    LOG_INFO("module", ">> mod-dungeon-challenge: Loaded {} start doors.", count);
+}
+
 void DungeonChallengeMgr::LoadTuningTables()
 {
     LoadAffixData();
     LoadScales();
     LoadRewards();
     LoadBossEntries();
+    LoadListedBosses();
     LoadBossGroups();
+    LoadStartDoors();
 }
 
 void DungeonChallengeMgr::LoadBossGroups()
@@ -315,6 +393,21 @@ uint32 DungeonChallengeMgr::GetBossGroupId(uint32 creatureEntry) const
     return it != _bossGroupByEntry.end() ? it->second : 0;
 }
 
+uint8 DungeonChallengeMgr::GetListedBossPosition(uint32 dungeonId, uint32 creatureEntry) const
+{
+    auto dungeon = _listedBosses.find(dungeonId);
+    if (dungeon == _listedBosses.end())
+        return 0;
+    auto it = dungeon->second.find(creatureEntry);
+    return it != dungeon->second.end() ? it->second : 0;
+}
+
+bool DungeonChallengeMgr::HasListedBosses(ChallengeRun const* run) const
+{
+    DungeonInfo const* info = run ? GetDungeonInfo(run->dungeonId) : nullptr;
+    return info && info->listedBosses;
+}
+
 void DungeonChallengeMgr::LoadLeaderboard()
 {
     _leaderboard.clear();
@@ -336,7 +429,7 @@ void DungeonChallengeMgr::LoadLeaderboard()
         Field* fields = result->Fetch();
         LeaderboardEntry entry;
         entry.rank           = 0; // calculated later
-        entry.mapId          = fields[1].Get<uint32>();
+        entry.dungeonId      = fields[1].Get<uint32>();
         entry.difficulty     = fields[2].Get<uint32>();
         entry.completionTime = fields[3].Get<uint32>();
         entry.deathCount     = fields[4].Get<uint32>();
@@ -351,12 +444,12 @@ void DungeonChallengeMgr::LoadLeaderboard()
             if (!name.empty())
                 entry.participants.push_back(name);
 
-        _leaderboard[entry.mapId].push_back(entry);
+        _leaderboard[entry.dungeonId].push_back(entry);
         ++count;
     } while (result->NextRow());
 
     // Assign ranks per dungeon
-    for (auto& [mapId, entries] : _leaderboard)
+    for (auto& [dungeonId, entries] : _leaderboard)
     {
         uint32 rank = 1;
         for (auto& entry : entries)
@@ -418,7 +511,7 @@ void DungeonChallengeMgr::LoadSnapshots()
         BossKillSnapshot snap;
         snap.id             = fields[0].Get<uint32>();
         snap.instanceId     = fields[1].Get<uint32>();
-        snap.mapId          = fields[2].Get<uint32>();
+        snap.dungeonId      = fields[2].Get<uint32>();
         snap.difficulty     = fields[3].Get<uint32>();
         snap.startTime      = fields[4].Get<uint32>();
         snap.snapTime       = fields[5].Get<uint32>();
@@ -432,7 +525,7 @@ void DungeonChallengeMgr::LoadSnapshots()
         snap.playerName     = fields[13].Get<std::string>();
         snap.playerGuid     = fields[14].Get<uint32>();
         snap.combatTime     = fields[15].Get<uint32>();
-        _snapshots[snap.mapId].push_back(snap);
+        _snapshots[snap.dungeonId].push_back(snap);
         ++count;
     } while (result->NextRow());
 
@@ -453,25 +546,28 @@ float DungeonChallengeMgr::GetDamageMultiplier(uint32 difficulty) const
     return 1.0f + (_damageMultPerLevel * difficulty);
 }
 
-uint32 DungeonChallengeMgr::GetTimerForDungeon(uint32 mapId) const
+uint32 DungeonChallengeMgr::GetTimerForDungeon(uint32 dungeonId) const
 {
-    DungeonInfo const* info = GetDungeonInfo(mapId);
+    DungeonInfo const* info = GetDungeonInfo(dungeonId);
     if (info && info->timerMinutes > 0)
         return info->timerMinutes * 60;
     return _timerBaseMinutes * 60;
 }
 
-DungeonInfo const* DungeonChallengeMgr::GetDungeonInfo(uint32 mapId) const
+DungeonInfo const* DungeonChallengeMgr::GetDungeonInfo(uint32 dungeonId) const
 {
     for (auto const& d : _dungeons)
-        if (d.mapId == mapId)
+        if (d.dungeonId == dungeonId)
             return &d;
     return nullptr;
 }
 
 bool DungeonChallengeMgr::IsDungeonCapable(uint32 mapId) const
 {
-    return GetDungeonInfo(mapId) != nullptr;
+    for (auto const& d : _dungeons)
+        if (d.GetMapId() == mapId)
+            return true;
+    return false;
 }
 
 AffixInfo const* DungeonChallengeMgr::GetAffixInfo(DungeonChallengeAffix affix) const
@@ -545,11 +641,19 @@ float DungeonChallengeMgr::GetAffixValue(DungeonChallengeAffix affix, uint8 inde
 // Per-dungeon factors and boss detection
 // ============================================================================
 
-DungeonScale const& DungeonChallengeMgr::GetScale(uint32 mapId) const
+DungeonScale const& DungeonChallengeMgr::GetScale(uint32 dungeonId) const
 {
     static DungeonScale const defaultScale;
-    auto it = _scales.find(mapId);
+    auto it = _scales.find(dungeonId);
+    if (it == _scales.end())
+        it = _scales.find(GetDungeonMapId(dungeonId));
     return it != _scales.end() ? it->second : defaultScale;
+}
+
+DungeonScale const& DungeonChallengeMgr::GetCreatureScale(Creature const* creature) const
+{
+    auto it = _activeRuns.find(creature->GetInstanceId());
+    return GetScale(it != _activeRuns.end() ? it->second.dungeonId : creature->GetMapId());
 }
 
 bool DungeonChallengeMgr::IsChallengeBoss(Creature const* creature) const
@@ -562,13 +666,13 @@ bool DungeonChallengeMgr::IsChallengeBoss(Creature const* creature) const
 
 float DungeonChallengeMgr::GetCreatureHealthMultiplier(Creature const* creature, uint32 difficulty) const
 {
-    DungeonScale const& scale = GetScale(creature->GetMapId());
+    DungeonScale const& scale = GetCreatureScale(creature);
     return GetHealthMultiplier(difficulty) * (IsChallengeBoss(creature) ? scale.bossHealth : scale.trashHealth);
 }
 
 float DungeonChallengeMgr::GetCreatureDamageMultiplier(Creature const* creature, uint32 difficulty) const
 {
-    DungeonScale const& scale = GetScale(creature->GetMapId());
+    DungeonScale const& scale = GetCreatureScale(creature);
     return GetDamageMultiplier(difficulty) * (IsChallengeBoss(creature) ? scale.bossDamage : scale.trashDamage);
 }
 
@@ -616,15 +720,16 @@ ChallengeRun* DungeonChallengeMgr::GetChallengeRunByParticipant(ObjectGuid playe
     return nullptr;
 }
 
-ChallengeRun* DungeonChallengeMgr::CreateChallengeRun(uint32 instanceId, uint32 mapId, uint32 difficulty, Player* leader)
+ChallengeRun* DungeonChallengeMgr::CreateChallengeRun(uint32 instanceId, uint32 dungeonId, uint32 difficulty, Player* leader)
 {
     ChallengeRun run;
     run.instanceId   = instanceId;
-    run.mapId        = mapId;
+    run.dungeonId    = dungeonId;
+    run.mapId        = GetDungeonMapId(dungeonId);
     run.difficulty   = difficulty;
     run.state        = CHALLENGE_STATE_PREPARING;
     run.startTime    = 0;
-    run.timerDuration = GetTimerForDungeon(mapId);
+    run.timerDuration = GetTimerForDungeon(dungeonId);
     run.elapsedTime  = 0;
     run.deathCount   = 0;
     run.penaltyTime  = 0;
@@ -633,7 +738,7 @@ ChallengeRun* DungeonChallengeMgr::CreateChallengeRun(uint32 instanceId, uint32 
     run.affixWeek    = GetCurrentWeek();
     run.affixes      = GetAffixesForDifficulty(difficulty, run.affixWeek);
 
-    DungeonInfo const* info = GetDungeonInfo(mapId);
+    DungeonInfo const* info = GetDungeonInfo(dungeonId);
     run.totalBosses  = info ? info->totalCreatures : 3; // totalCreatures here stores boss count
     run.bossesKilled = 0;
 
@@ -656,8 +761,8 @@ ChallengeRun* DungeonChallengeMgr::CreateChallengeRun(uint32 instanceId, uint32 
         mapData->run = &_activeRuns[instanceId];
     }
 
-    LOG_INFO("module", ">> mod-dungeon-challenge: Created challenge run for instance {} (map: {}, difficulty: {})",
-        instanceId, mapId, difficulty);
+    LOG_INFO("module", ">> mod-dungeon-challenge: Created challenge run for instance {} (dungeon: {}, difficulty: {})",
+        instanceId, dungeonId, difficulty);
 
     return &_activeRuns[instanceId];
 }
@@ -739,6 +844,23 @@ void DungeonChallengeMgr::CompleteRun(ChallengeRun* run)
     run->summaryElapsedMs = 0;
     run->state = CHALLENGE_STATE_SUMMARY;
     WriteRunEndSignal(run, true);
+    SendTrackerMessage(run, fmt::format("DONE;{};{}", run->GetEffectiveElapsed(), run->IsTimedOut() ? 0 : 1));
+}
+
+// The tracker of the client window (lua_scripts/dungeon_challenge_ui.lua) counts
+// nothing itself: only this module knows which kills and deaths count.
+void DungeonChallengeMgr::SendTrackerMessage(ChallengeRun const* run, std::string const& payload) const
+{
+    std::string const message = "FLDC\t" + payload;
+    for (auto const& guid : run->participants)
+    {
+        Player* player = ObjectAccessor::FindPlayer(guid);
+        if (!player || player->GetInstanceId() != run->instanceId)
+            continue;
+        WorldPacket data;
+        ChatHandler::BuildChatPacket(data, CHAT_MSG_WHISPER, LANG_ADDON, player, player, message);
+        player->GetSession()->SendPacket(&data);
+    }
 }
 
 // Everybody goes to the instance they are bound to: a member with a lockout of their own would land in another instance than the
@@ -800,7 +922,7 @@ void DungeonChallengeMgr::EndRunByDeath(ChallengeRun* run)
             "INSERT INTO `dungeon_challenge_history` "
             "(`player_guid`, `map_id`, `difficulty`, `completion_time`, `death_count`, `in_time`) "
             "VALUES ({}, {}, {}, 0, {}, 0)",
-            guid.GetCounter(), run->mapId, run->difficulty, run->deathCount);
+            guid.GetCounter(), run->dungeonId, run->difficulty, run->deathCount);
     }
 
     WriteRunEndSignal(run, false);
@@ -833,10 +955,137 @@ void DungeonChallengeMgr::WriteRunEndSignal(ChallengeRun const* run, bool clear)
             "`total_time`, `effective_time`, `in_time`, `deaths`, "
             "`home_map`, `home_x`, `home_y`, `home_z`) "
             "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
-            guid.GetCounter(), run->instanceId, run->mapId, run->difficulty, outcome,
+            guid.GetCounter(), run->instanceId, run->dungeonId, run->difficulty, outcome,
             totalTime, effectiveTime, inTime, run->deathCount,
             p->m_homebindMapId, p->m_homebindX, p->m_homebindY, p->m_homebindZ);
     }
+}
+
+// ============================================================================
+// Boss credit
+// ============================================================================
+
+namespace
+{
+    // Another living creature of this entry in the instance: a spawn anywhere on
+    // the map, or a summon near the one that died.
+    bool HasLivingCreature(Creature* dead, uint32 entry)
+    {
+        for (auto const& pair : dead->GetMap()->GetCreatureBySpawnIdStore())
+            if (pair.second && pair.second != dead && pair.second->GetEntry() == entry && pair.second->IsAlive())
+                return true;
+
+        std::list<Creature*> nearby;
+        dead->GetCreatureListWithEntryInGrid(nearby, entry, 250.0f);
+        for (Creature* other : nearby)
+            if (other != dead && other->IsAlive())
+                return true;
+        return false;
+    }
+}
+
+void DungeonChallengeMgr::CreditBossKill(ChallengeRun* run, Creature* creature)
+{
+    if (!run || !creature || run->state != CHALLENGE_STATE_RUNNING)
+        return;
+
+    Map* map = creature->GetMap();
+
+    // An encounter of several creatures is one boss, credited when the LAST
+    // living one dies. Earlier kills are not counted, announced or recorded.
+    if (HasListedBosses(run))
+    {
+        uint8 const position = GetListedBossPosition(run->dungeonId, creature->GetEntry());
+        if (!position)
+            return; // a boss of another wing, a rare or a first form
+        uint64 const bit = uint64(1) << (position - 1);
+        if (run->bossMask & bit)
+            return;
+        for (auto const& [entry, otherPosition] : _listedBosses[run->dungeonId])
+            if (otherPosition == position && HasLivingCreature(creature, entry))
+                return;
+        run->bossMask |= bit;
+    }
+    else if (uint32 groupId = GetBossGroupId(creature->GetEntry()))
+    {
+        for (auto const& pair : map->GetCreatureBySpawnIdStore())
+        {
+            Creature* other = pair.second;
+            if (other && other != creature && other->IsAlive() && GetBossGroupId(other->GetEntry()) == groupId)
+                return;
+        }
+    }
+
+    run->bossesKilled++;
+    bool const isFinalBoss = run->AllBossesKilled();
+    std::string const bossName = creature->GetName();
+
+    // Combat time (idea 8): from the first player hit to the kill.
+    uint32 combatTime = 0;
+    if (auto* bossData = creature->CustomData.Get<CreatureChallengeData>("mod-dungeon-challenge"))
+        if (bossData->engageTimeMs)
+            combatTime = uint32((uint64(GameTime::GetGameTimeMS().count()) - bossData->engageTimeMs) / IN_MILLISECONDS);
+
+    for (auto const& ref : map->GetPlayers())
+        if (Player* player = ref.GetSource())
+            ChatHandler(player->GetSession()).PSendSysMessage(
+                "|cff00ff00[Dungeon Challenge]|r Boss |cffff8000{}|r defeated! ({}/{}) - fight |cffffff00{}:{:02}|r",
+                bossName, run->bossesKilled, run->totalBosses, combatTime / 60, combatTime % 60);
+
+    run->lastBossName = bossName;
+    run->lastBossCombatTime = combatTime;
+
+    uint32 shownPosition = 0;
+    if (auto shown = _shownBosses.find(run->dungeonId); shown != _shownBosses.end())
+        if (auto it = shown->second.find(creature->GetEntry()); it != shown->second.end())
+            shownPosition = it->second;
+    SendTrackerMessage(run, fmt::format("BOSS;{};{};{};{};{};{}", shownPosition, run->bossesKilled, run->totalBosses,
+        GameTime::GetGameTime().count() - run->startTime, combatTime, bossName));
+
+    SaveBossKillSnapshot(run, creature, isFinalBoss, isFinalBoss && !run->IsTimedOut(), combatTime);
+    if (isFinalBoss)
+        CompleteRun(run);
+    else
+        SaveActiveRun(run);
+}
+
+// ============================================================================
+// Start of a run: doors and entry requirements
+// ============================================================================
+
+void DungeonChallengeMgr::OpenStartDoor(ChallengeRun const* run, GameObject* door) const
+{
+    auto it = _startDoors.find(run->dungeonId);
+    if (it == _startDoors.end() || !it->second.count(door->GetEntry()))
+        return;
+    door->SetGoState(GO_STATE_ACTIVE);
+    door->SetGameObjectFlag(GO_FLAG_NOT_SELECTABLE); // a click would close it again
+}
+
+// The doors that are loaded when the run starts; the others follow when their
+// grid loads (DungeonChallengeDoorScript).
+void DungeonChallengeMgr::OpenStartDoors(ChallengeRun const* run, Map* map)
+{
+    if (!run || !map || !_startDoors.count(run->dungeonId))
+        return;
+    for (auto const& pair : map->GetGameObjectBySpawnIdStore())
+        if (pair.second)
+            OpenStartDoor(run, pair.second);
+}
+
+bool DungeonChallengeMgr::MayEnterForChallenge(Player* player, uint32 mapId)
+{
+    if (!_enabled || !player || !IsDungeonCapable(mapId))
+        return false;
+    if (ChallengeStartScope::Covers(mapId))
+        return true;
+    if (ChallengeRun const* run = GetChallengeRunByParticipant(player->GetGUID()))
+        if (run->mapId == mapId && run->state == CHALLENGE_STATE_RUNNING)
+            return true;
+    // The window writes the request before it teleports.
+    QueryResult result = CharacterDatabase.Query(
+        "SELECT `map_id` FROM `dungeon_challenge_pending` WHERE `player_guid` = {}", player->GetGUID().GetCounter());
+    return result && GetDungeonMapId(result->Fetch()[0].Get<uint32>()) == mapId;
 }
 
 // ============================================================================
@@ -1088,7 +1337,8 @@ void DungeonChallengeMgr::ScaleCreatureForDifficulty(Creature* creature, uint32 
     // real rows above level 83 (base health 1).
     // A dungeon with a heroic version of the core's own (world_tier_zone) runs
     // on that one, whose creatures are level 80 already.
-    if (uint8 uplift = std::min<uint8>(GetScale(creature->GetMapId()).upliftLevel, 81))
+    DungeonScale const& scale = GetCreatureScale(creature);
+    if (uint8 uplift = std::min<uint8>(scale.upliftLevel, 81))
     {
         if (!creatureData->originalLevel && !IsPlayerSideCreature(creature) && !WorldTierMgr::GetCreatureData(creature))
         {
@@ -1113,6 +1363,7 @@ void DungeonChallengeMgr::ScaleCreatureForDifficulty(Creature* creature, uint32 
     // Assigned, not multiplied: a repeated call used to compound the factor
     // (9x, 81x, ...) on every evade of an affixed mob.
     creatureData->extraDamageMultiplier = dmgMult;
+    creatureData->meleeDamageMultiplier = IsChallengeBoss(creature) ? scale.bossMelee : scale.trashMelee;
     creatureData->healthMultiplier = hpMult;
     creatureData->processed = true;
     creatureData->scaled = true;
@@ -1141,6 +1392,11 @@ bool DungeonChallengeMgr::IsPlayerSideCreature(Creature* creature)
 {
     if (creature->IsPet() || creature->IsControlledByPlayer() || creature->IsCharmedOwnedByPlayerOrPlayer())
         return true;
+
+    // A listed boss that a player's click brought in (a gong, an egg, a brazier)
+    // fights the players, whoever summoned it.
+    if (sDungeonChallengeMgr->_bossEntries.count(creature->GetEntry()))
+        return false;
 
     // A summon carries no owner when its script summoned it without one, so ask
     // who summoned it: a player directly, or a unit a player controls (a pet).
@@ -1179,7 +1435,7 @@ void DungeonChallengeMgr::SaveBossKillSnapshot(ChallengeRun const* run, Creature
             "(`instance_id`, `map_id`, `difficulty`, `start_time`, `snap_time`, `timer_limit`, "
             "`creature_entry`, `creature_name`, `is_final_boss`, `rewarded`, `deaths`, `penalty_time`, "
             "`player_name`, `player_guid`, `combat_time`) VALUES ({}, {}, {}, {}, {}, {}, {}, '{}', {}, {}, {}, {}, '{}', {}, {})",
-            run->instanceId, run->mapId, run->difficulty, run->startTime,
+            run->instanceId, run->dungeonId, run->difficulty, run->startTime,
             run->elapsedTime, run->timerDuration,
             boss->GetEntry(), bossName,
             isFinalBoss ? 1 : 0, rewarded ? 1 : 0,
@@ -1191,10 +1447,10 @@ void DungeonChallengeMgr::SaveBossKillSnapshot(ChallengeRun const* run, Creature
         boss->GetName(), boss->GetEntry(), isFinalBoss ? "yes" : "no", run->participants.size());
 }
 
-std::vector<BossKillSnapshot> DungeonChallengeMgr::GetSnapshotsForDungeon(uint32 mapId, uint32 difficulty, uint32 limit) const
+std::vector<BossKillSnapshot> DungeonChallengeMgr::GetSnapshotsForDungeon(uint32 dungeonId, uint32 difficulty, uint32 limit) const
 {
     std::vector<BossKillSnapshot> result;
-    auto it = _snapshots.find(mapId);
+    auto it = _snapshots.find(dungeonId);
     if (it == _snapshots.end())
         return result;
 
@@ -1239,7 +1495,7 @@ void DungeonChallengeMgr::SaveRunToLeaderboard(ChallengeRun const* run)
         "INSERT INTO `dungeon_challenge_leaderboard` "
         "(`map_id`, `difficulty`, `completion_time`, `death_count`, `leader_name`, `leader_guid`, "
         "`date_completed`, `participants`) VALUES ({}, {}, {}, {}, '{}', {}, NOW(), '{}')",
-        run->mapId, run->difficulty, run->GetEffectiveElapsed(), run->deathCount,
+        run->dungeonId, run->difficulty, run->GetEffectiveElapsed(), run->deathCount,
         leaderName, run->leaderGuid.GetCounter(), participantStr);
 
     // Also save to individual player history
@@ -1250,16 +1506,16 @@ void DungeonChallengeMgr::SaveRunToLeaderboard(ChallengeRun const* run)
             "INSERT INTO `dungeon_challenge_history` "
             "(`player_guid`, `map_id`, `difficulty`, `completion_time`, `death_count`, `in_time`) "
             "VALUES ({}, {}, {}, {}, {}, {})",
-            guid.GetCounter(), run->mapId, run->difficulty,
+            guid.GetCounter(), run->dungeonId, run->difficulty,
             run->GetEffectiveElapsed(), run->deathCount, inTime ? 1 : 0);
     }
 }
 
-std::vector<LeaderboardEntry> DungeonChallengeMgr::GetLeaderboard(uint32 mapId, uint32 difficulty, uint32 limit) const
+std::vector<LeaderboardEntry> DungeonChallengeMgr::GetLeaderboard(uint32 dungeonId, uint32 difficulty, uint32 limit) const
 {
     std::vector<LeaderboardEntry> result;
 
-    auto it = _leaderboard.find(mapId);
+    auto it = _leaderboard.find(dungeonId);
     if (it == _leaderboard.end())
         return result;
 
@@ -1292,7 +1548,7 @@ std::vector<LeaderboardEntry> DungeonChallengeMgr::GetPlayerBestRuns(ObjectGuid 
     {
         Field* fields = qr->Fetch();
         LeaderboardEntry entry;
-        entry.mapId          = fields[0].Get<uint32>();
+        entry.dungeonId      = fields[0].Get<uint32>();
         entry.difficulty     = fields[1].Get<uint32>();
         entry.completionTime = fields[2].Get<uint32>();
         entry.deathCount     = fields[3].Get<uint32>();
@@ -1589,11 +1845,11 @@ void DungeonChallengeMgr::SaveActiveRun(ChallengeRun const* run)
     CharacterDatabase.Execute(
         "REPLACE INTO `dungeon_challenge_active` "
         "(`instance_id`, `map_id`, `difficulty`, `start_time`, `timer_duration`, `death_count`, `penalty_time`, "
-        "`bosses_killed`, `leader_guid`, `participants`, `affixes`, `affix_week`) "
-        "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, '{}', '{}', {})",
-        run->instanceId, run->mapId, run->difficulty, run->startTime, run->timerDuration,
+        "`bosses_killed`, `leader_guid`, `participants`, `affixes`, `affix_week`, `boss_mask`) "
+        "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, '{}', '{}', {}, {})",
+        run->instanceId, run->dungeonId, run->difficulty, run->startTime, run->timerDuration,
         run->deathCount, run->penaltyTime, run->bossesKilled, run->leaderGuid.GetCounter(),
-        JoinIds(participants), JoinIds(run->affixes), run->affixWeek);
+        JoinIds(participants), JoinIds(run->affixes), run->affixWeek, run->bossMask);
 }
 
 void DungeonChallengeMgr::DeleteActiveRun(uint32 instanceId)
@@ -1623,7 +1879,7 @@ ChallengeRun* DungeonChallengeMgr::TryRestoreRun(Player* player, Map* map)
 
     QueryResult result = CharacterDatabase.Query(
         "SELECT `map_id`, `difficulty`, `start_time`, `timer_duration`, `death_count`, `penalty_time`, "
-        "`bosses_killed`, `leader_guid`, `participants`, `affixes`, `affix_week` "
+        "`bosses_killed`, `leader_guid`, `participants`, `affixes`, `affix_week`, `boss_mask` "
         "FROM `dungeon_challenge_active` WHERE `instance_id` = {}", instanceId);
     if (!result)
         return nullptr;
@@ -1631,7 +1887,7 @@ ChallengeRun* DungeonChallengeMgr::TryRestoreRun(Player* player, Map* map)
     Field* fields = result->Fetch();
     uint32 const now = uint32(GameTime::GetGameTime().count());
     uint32 const startTime = fields[2].Get<uint32>();
-    if (fields[0].Get<uint32>() != map->GetId()
+    if (GetDungeonMapId(fields[0].Get<uint32>()) != map->GetId()
         || (_restoreWindowMinutes && now > startTime + _restoreWindowMinutes * MINUTE))
     {
         DeleteActiveRun(instanceId);
@@ -1646,6 +1902,7 @@ ChallengeRun* DungeonChallengeMgr::TryRestoreRun(Player* player, Map* map)
 
     ChallengeRun run;
     run.instanceId     = instanceId;
+    run.dungeonId      = fields[0].Get<uint32>();
     run.mapId          = map->GetId();
     run.difficulty     = fields[1].Get<uint32>();
     run.state          = CHALLENGE_STATE_RUNNING;
@@ -1655,6 +1912,7 @@ ChallengeRun* DungeonChallengeMgr::TryRestoreRun(Player* player, Map* map)
     run.deathCount     = fields[4].Get<uint32>();
     run.penaltyTime    = fields[5].Get<uint32>();
     run.bossesKilled   = fields[6].Get<uint32>();
+    run.bossMask       = fields[11].Get<uint64>();
     run.leaderGuid     = ObjectGuid::Create<HighGuid::Player>(fields[7].Get<uint32>());
     run.countdownTimer = 0;
     run.participants   = participants;
@@ -1664,7 +1922,7 @@ ChallengeRun* DungeonChallengeMgr::TryRestoreRun(Player* player, Map* map)
         if (id > AFFIX_NONE && id < AFFIX_MAX)
             run.affixes.push_back(DungeonChallengeAffix(id));
 
-    DungeonInfo const* info = GetDungeonInfo(run.mapId);
+    DungeonInfo const* info = GetDungeonInfo(run.dungeonId);
     run.totalBosses = info ? info->totalCreatures : 3;
 
     _activeRuns[instanceId] = run;
@@ -1674,9 +1932,10 @@ ChallengeRun* DungeonChallengeMgr::TryRestoreRun(Player* player, Map* map)
     // Creature data died with the unloaded map: the mob affixes are drawn again
     // on the living spawns; scaling follows through ProcessCreature.
     AssignAffixesToCreatures(restored, map);
+    OpenStartDoors(restored, map);
 
-    LOG_INFO("module", ">> mod-dungeon-challenge: Restored run for instance {} (map {}, level {}, {}s elapsed, {}/{} bosses).",
-        instanceId, run.mapId, run.difficulty, run.elapsedTime, run.bossesKilled, run.totalBosses);
+    LOG_INFO("module", ">> mod-dungeon-challenge: Restored run for instance {} (dungeon {}, level {}, {}s elapsed, {}/{} bosses).",
+        instanceId, run.dungeonId, run.difficulty, run.elapsedTime, run.bossesKilled, run.totalBosses);
     return restored;
 }
 

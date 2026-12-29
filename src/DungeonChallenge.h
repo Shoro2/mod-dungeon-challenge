@@ -33,6 +33,13 @@ constexpr uint32 SECONDS_PER_WEEK            = 604800;
 // Thursday, so a week index counted from six days later starts on a Wednesday.
 constexpr uint32 ROTATION_EPOCH_OFFSET       = 6 * 86400;
 
+// A dungeon id is the map id plus 10000 per wing: 34 is the whole map 34, 10189
+// the first wing of map 189, 20189 its second. That is how several challenges
+// share one map. Every `map_id` column of this module's own tables holds a
+// dungeon id; only `dungeon_challenge_spell_override` holds a map id.
+constexpr uint32 DUNGEON_WING_STEP           = 10000;
+constexpr uint32 GetDungeonMapId(uint32 dungeonId) { return dungeonId % DUNGEON_WING_STEP; }
+
 // ============================================================================
 // Affix Definitions
 // ============================================================================
@@ -109,6 +116,8 @@ struct DungeonScale
     float trashDamage = 1.0f;
     float bossHealth  = 1.0f;
     float bossDamage  = 1.0f;
+    float trashMelee  = 1.0f;  // on top of trashDamage, for melee hits only
+    float bossMelee   = 1.0f;  // on top of bossDamage, for melee hits only
     uint8 upliftLevel = 0;     // 0 = no uplift; else trash at this level, elites +1, bosses +2
 };
 
@@ -128,12 +137,15 @@ struct RewardEntry
 
 struct DungeonInfo
 {
-    uint32 mapId;
+    uint32 dungeonId;          // map id + 10000 per wing
     std::string name;
     float entranceX, entranceY, entranceZ, entranceO;
     uint32 timerMinutes;       // override for base timer
     uint32 totalCreatures;     // approximate creature count (cached)
     uint32 raidDifficulty = 0; // raid-type maps only: forced raid size (0 = 10n, 1 = 25n)
+    bool listedBosses = false; // only the bosses of dungeon_challenge_boss count, however they die
+
+    uint32 GetMapId() const { return GetDungeonMapId(dungeonId); }
 };
 
 // ============================================================================
@@ -156,7 +168,7 @@ struct BossKillSnapshot
 {
     uint32 id;
     uint32 instanceId;
-    uint32 mapId;
+    uint32 dungeonId;
     uint32 difficulty;
     uint32 startTime;
     uint32 snapTime;        // time when boss was killed (elapsed seconds)
@@ -191,7 +203,8 @@ enum ChallengeState : uint8
 struct ChallengeRun
 {
     uint32 instanceId;
-    uint32 mapId;
+    uint32 dungeonId;          // the challenge (map id + 10000 per wing): names, tables, leaderboard
+    uint32 mapId;              // the map it runs on: teleports and instance lookups
     uint32 difficulty;
     ChallengeState state;
     uint32 startTime;          // server time when started
@@ -201,6 +214,7 @@ struct ChallengeRun
     uint32 penaltyTime;        // accumulated death penalty in seconds
     uint32 totalBosses;
     uint32 bossesKilled;
+    uint64 bossMask = 0;       // listedBosses dungeons: bit (position - 1) of every credited encounter
     uint32 countdownTimer;     // seconds remaining in countdown
     ObjectGuid leaderGuid;
     std::unordered_set<ObjectGuid> participants;
@@ -261,6 +275,7 @@ struct CreatureChallengeData : public DataMap::Base
     uint32 baseCreateHealth = 0;           // unscaled create health of this life (0 = take it at the next scaling)
     bool scaled = false;                   // difficulty scaling is applied (heals on it are scaled too)
     float extraDamageMultiplier = 1.0f;    // stored damage multiplier for UnitScript hooks
+    float meleeDamageMultiplier = 1.0f;    // the dungeon's extra factor for melee hits
     float healthMultiplier = 1.0f;         // health factor applied (level x dungeon factor); mob heals on it scale with it
     uint64 engageTimeMs = 0;               // bosses: game time of the first player hit (0 = not engaged)
     uint32 enrageTimerMs = 0;              // AFFIX_ENRAGE clock
@@ -301,7 +316,7 @@ struct CreatureChallengeData : public DataMap::Base
 struct LeaderboardEntry
 {
     uint32 rank;
-    uint32 mapId;
+    uint32 dungeonId;
     uint32 difficulty;
     uint32 completionTime;     // seconds
     uint32 deathCount;
@@ -330,16 +345,19 @@ public:
     void LoadScales();
     void LoadRewards();
     void LoadBossEntries();
+    void LoadListedBosses();
+    void LoadStartDoors();
     void LoadExpectedPlayerHealth();
-    void LoadTuningTables();   // affixes, scales, rewards, boss entries (.dchallenge reload)
+    void LoadTuningTables();   // affixes, scales, rewards, boss tables, doors (.dchallenge reload)
 
     // Getters
     bool IsEnabled() const { return _enabled; }
     uint32 GetMaxDifficulty() const { return _maxDifficulty; }
+    uint32 GetAffixPercentage() const { return _affixPercentage; }
 
     float GetHealthMultiplier(uint32 difficulty) const;
     float GetDamageMultiplier(uint32 difficulty) const;
-    uint32 GetTimerForDungeon(uint32 mapId) const;
+    uint32 GetTimerForDungeon(uint32 dungeonId) const;
     uint32 GetDeathPenalty() const { return _deathPenaltySeconds; }
     uint32 GetGameObjectEntry() const { return _gameObjectEntry; }
     uint32 GetSummarySeconds() const { return _summarySeconds; }       // visible auto-leave countdown (s)
@@ -347,9 +365,9 @@ public:
     uint32 GetFallbackSeconds() const { return _fallbackSeconds; }     // C++ safety teleport threshold (s)
 
     // Dungeon Info
-    DungeonInfo const* GetDungeonInfo(uint32 mapId) const;
+    DungeonInfo const* GetDungeonInfo(uint32 dungeonId) const;
     std::vector<DungeonInfo> const& GetAllDungeons() const { return _dungeons; }
-    bool IsDungeonCapable(uint32 mapId) const;
+    bool IsDungeonCapable(uint32 mapId) const;     // any challenge on this map
 
     // Affix Info
     AffixInfo const* GetAffixInfo(DungeonChallengeAffix affix) const;
@@ -366,8 +384,10 @@ public:
     float GetAffixValue(DungeonChallengeAffix affix, uint8 index, float fallback) const;
 
     // Per-dungeon factors (idea 4) and boss detection
-    DungeonScale const& GetScale(uint32 mapId) const;
-    void SetScale(uint32 mapId, DungeonScale const& scale) { _scales[mapId] = scale; }
+    // A wing without a row of its own takes the row of the whole map.
+    DungeonScale const& GetScale(uint32 dungeonId) const;
+    DungeonScale const& GetCreatureScale(Creature const* creature) const;   // of the run in its instance
+    void SetScale(uint32 dungeonId, DungeonScale const& scale) { _scales[dungeonId] = scale; }
     bool IsChallengeBoss(Creature const* creature) const;
     float GetCreatureHealthMultiplier(Creature const* creature, uint32 difficulty) const;
     float GetCreatureDamageMultiplier(Creature const* creature, uint32 difficulty) const;
@@ -393,13 +413,30 @@ public:
     // Boss Groups (multi-mob encounters counted as one boss)
     uint32 GetBossGroupId(uint32 creatureEntry) const;
 
+    // Listed bosses (dungeon_challenge_boss, dungeons with listed_bosses = 1):
+    // the place of a creature in its dungeon's list. 0 = it does not count.
+    uint8 GetListedBossPosition(uint32 dungeonId, uint32 creatureEntry) const;
+    bool HasListedBosses(ChallengeRun const* run) const;
+    // Tells the run tracker of every participant about a boss, a death or the end.
+    void SendTrackerMessage(ChallengeRun const* run, std::string const& payload) const;
+    // A boss of the run's instance died: credit, announcement, record, and the
+    // end of the run after the last one.
+    void CreditBossKill(ChallengeRun* run, Creature* creature);
+
+    // Doors whose key lies outside the challenge (dungeon_challenge_door)
+    void OpenStartDoors(ChallengeRun const* run, Map* map);
+    void OpenStartDoor(ChallengeRun const* run, GameObject* door) const;
+
+    // A challenge start asks for no key, quest or attunement of the dungeon.
+    bool MayEnterForChallenge(Player* player, uint32 mapId);
+
     // Spell Override
     SpellOverrideEntry const* GetSpellOverride(uint32 spellId, uint32 mapId) const;
 
     // Challenge Run Management
     ChallengeRun* GetChallengeRun(uint32 instanceId);
     ChallengeRun* GetChallengeRunByParticipant(ObjectGuid playerGuid);
-    ChallengeRun* CreateChallengeRun(uint32 instanceId, uint32 mapId, uint32 difficulty, Player* leader);
+    ChallengeRun* CreateChallengeRun(uint32 instanceId, uint32 dungeonId, uint32 difficulty, Player* leader);
     void RemoveChallengeRun(uint32 instanceId);
     void StartRun(ChallengeRun* run);
     void UpdateRun(ChallengeRun* run, uint32 diff);
@@ -428,11 +465,11 @@ public:
 
     // Snapshots
     void SaveBossKillSnapshot(ChallengeRun const* run, Creature* boss, bool isFinalBoss, bool rewarded, uint32 combatTime);
-    std::vector<BossKillSnapshot> GetSnapshotsForDungeon(uint32 mapId, uint32 difficulty, uint32 limit = 20) const;
+    std::vector<BossKillSnapshot> GetSnapshotsForDungeon(uint32 dungeonId, uint32 difficulty, uint32 limit = 20) const;
 
     // Leaderboard
     void SaveRunToLeaderboard(ChallengeRun const* run);
-    std::vector<LeaderboardEntry> GetLeaderboard(uint32 mapId, uint32 difficulty, uint32 limit = 10) const;
+    std::vector<LeaderboardEntry> GetLeaderboard(uint32 dungeonId, uint32 difficulty, uint32 limit = 10) const;
     std::vector<LeaderboardEntry> GetPlayerBestRuns(ObjectGuid playerGuid, uint32 limit = 10) const;
 
     // Rewards
@@ -474,13 +511,16 @@ private:
     std::vector<AffixInfo> _affixes;
     std::unordered_map<uint32, uint32> _bossGroupByEntry; // creature entry -> boss group id
     std::unordered_map<uint32, ChallengeRun> _activeRuns; // instanceId -> run
-    std::unordered_map<uint32, std::vector<LeaderboardEntry>> _leaderboard; // mapId -> entries
+    std::unordered_map<uint32, std::vector<LeaderboardEntry>> _leaderboard; // dungeonId -> entries
     std::vector<SpellOverrideEntry> _spellOverrides;
-    std::unordered_map<uint32, DungeonScale> _scales;      // mapId -> factors
+    std::unordered_map<uint32, DungeonScale> _scales;      // dungeonId -> factors
     std::vector<RewardEntry> _rewards;
     std::unordered_set<uint32> _bossEntries;               // creature entries that count as bosses below rank 3
+    std::unordered_map<uint32, std::unordered_map<uint32, uint8>> _listedBosses; // dungeonId -> creature entry -> position
+    std::unordered_map<uint32, std::unordered_map<uint32, uint8>> _shownBosses;  // the same for every dungeon, for the tracker only
+    std::unordered_map<uint32, std::unordered_set<uint32>> _startDoors;          // dungeonId -> gameobject entries
     std::unordered_map<uint8, uint32> _expectedPlayerHealth; // level -> expected player health (uplift spell rule)
-    // Snapshots: mapId -> vector of snapshots
+    // Snapshots: dungeonId -> vector of snapshots
     std::unordered_map<uint32, std::vector<BossKillSnapshot>> _snapshots;
 
     // Random
@@ -495,7 +535,7 @@ private:
 
 struct PendingChallengeInfo
 {
-    uint32 mapId;
+    uint32 dungeonId;
     uint32 difficulty;
 };
 
@@ -508,9 +548,9 @@ public:
         return &instance;
     }
 
-    void AddPending(ObjectGuid leaderGuid, uint32 mapId, uint32 difficulty)
+    void AddPending(ObjectGuid leaderGuid, uint32 dungeonId, uint32 difficulty)
     {
-        _pending[leaderGuid] = { mapId, difficulty };
+        _pending[leaderGuid] = { dungeonId, difficulty };
     }
 
     PendingChallengeInfo const* GetPending(ObjectGuid leaderGuid) const
@@ -531,5 +571,23 @@ private:
 };
 
 #define sDungeonChallengePending DungeonChallengePendingStore::Instance()
+
+// Held around the teleports of a start by the NPC or by command: while it
+// lives, the dungeon's entry requirements do not apply on this thread
+// (DungeonChallengeMgr::MayEnterForChallenge). A start from the window has its
+// row in dungeon_challenge_pending instead.
+class ChallengeStartScope
+{
+public:
+    explicit ChallengeStartScope(uint32 mapId) { _mapId = mapId; }
+    ~ChallengeStartScope() { _mapId = 0; }
+    ChallengeStartScope(ChallengeStartScope const&) = delete;
+    ChallengeStartScope& operator=(ChallengeStartScope const&) = delete;
+
+    static bool Covers(uint32 mapId) { return _mapId && _mapId == mapId; }
+
+private:
+    static inline thread_local uint32 _mapId = 0;
+};
 
 #endif // MOD_DUNGEON_CHALLENGE_H

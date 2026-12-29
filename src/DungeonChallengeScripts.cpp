@@ -134,21 +134,22 @@ public:
         if (!sDungeonChallengeMgr->IsEnabled())
             return true;
 
-        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(mapid);
+        bool const capable = sDungeonChallengeMgr->IsDungeonCapable(mapid);
         // The existing Lua pending row also identifies its outside handoff.
         // Reject an active old run BEFORE departure; ordinary leave ports with
         // no Start intent keep their existing abandonment behavior.
-        QueryResult intent = (info || sDungeonChallengeMgr->GetDungeonInfo(player->GetMapId()))
+        QueryResult intent = (capable || sDungeonChallengeMgr->IsDungeonCapable(player->GetMapId()))
             ? CharacterDatabase.Query("SELECT map_id, difficulty FROM dungeon_challenge_pending WHERE player_guid = {}",
                 player->GetGUID().GetCounter()) : QueryResult();
-        uint32 const requestedMap = intent ? intent->Fetch()[0].Get<uint32>() : 0;
+        uint32 const requestedDungeon = intent ? intent->Fetch()[0].Get<uint32>() : 0;
+        uint32 const requestedMap = GetDungeonMapId(requestedDungeon);
         uint32 const requestedLevel = intent ? intent->Fetch()[1].Get<uint32>() : 0;
         Group* group = player->GetGroup();
         Player* leader = group ? ObjectAccessor::FindConnectedPlayer(group->GetLeaderGUID()) : player;
         auto matchesParty = [&](ChallengeRun const* run)
         {
             if (!run || !leader || run->leaderGuid != leader->GetGUID()
-                || run->mapId != requestedMap || run->difficulty != requestedLevel
+                || run->dungeonId != requestedDungeon || run->difficulty != requestedLevel
                 || run->participants.size() != (group ? group->GetMembersCount() : 1))
                 return false;
             if (!group)
@@ -202,7 +203,7 @@ public:
             if (player->GetMapId() == mapid)
                 return refuse();
         }
-        if (player->GetMapId() == mapid || !info)
+        if (player->GetMapId() == mapid || !capable)
             return true;
 
         MapEntry const* targetMap = sMapStore.LookupEntry(mapid);
@@ -217,10 +218,14 @@ public:
 
         // Only act on an actual pending challenge for this destination map
         PendingChallengeInfo const* pending = sDungeonChallengePending->GetPending(player->GetGUID());
-        if (pending && pending->mapId != mapid)
+        if (pending && GetDungeonMapId(pending->dungeonId) != mapid)
             pending = nullptr;
 
         if (!pending && !intent)
+            return true;
+
+        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(intent ? requestedDungeon : pending->dungeonId);
+        if (!info)
             return true;
 
         if (intent)
@@ -315,6 +320,14 @@ public:
         return true;
     }
 
+    // Keys, quests and attunements of the older dungeons (the heroic keys of
+    // Outland, Magisters' Terrace) do not apply to a challenge. Called only when
+    // the player misses a requirement; false = let the player in.
+    bool OnPlayerNotAvoidSatisfy(Player* player, DungeonProgressionRequirements const* /*ar*/, uint32 targetMap, bool /*report*/) override
+    {
+        return !sDungeonChallengeMgr->MayEnterForChallenge(player, targetMap);
+    }
+
     void OnPlayerMapChanged(Player* player) override
     {
         if (!sDungeonChallengeMgr->IsEnabled())
@@ -355,7 +368,7 @@ public:
             if (result)
             {
                 Field* fields = result->Fetch();
-                dbPending.mapId = fields[0].Get<uint32>();
+                dbPending.dungeonId = fields[0].Get<uint32>();
                 dbPending.difficulty = fields[1].Get<uint32>();
                 pending = &dbPending;
                 fromDb = true;
@@ -373,7 +386,7 @@ public:
             // saved before a restart or unload gets it back (idea 10).
             if (ChallengeRun* restored = sDungeonChallengeMgr->TryRestoreRun(player, map))
             {
-                DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(restored->mapId);
+                DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(restored->dungeonId);
                 uint32 left = restored->timerDuration > restored->GetEffectiveElapsed()
                     ? restored->timerDuration - restored->GetEffectiveElapsed() : 0;
                 ChatHandler(player->GetSession()).PSendSysMessage(
@@ -382,6 +395,14 @@ public:
                     info ? info->name : "Unknown", restored->difficulty, FormatDuration(left),
                     restored->bossesKilled, restored->totalBosses, restored->deathCount);
             }
+            return;
+        }
+
+        // A request for another dungeon does not start here.
+        if (GetDungeonMapId(pending->dungeonId) != map->GetId())
+        {
+            if (!fromDb)
+                sDungeonChallengePending->RemovePending(player->GetGUID());
             return;
         }
 
@@ -426,7 +447,7 @@ public:
             CharacterDatabase.DirectExecute(
                 "REPLACE INTO `dungeon_challenge_pending` "
                 "(`player_guid`, `map_id`, `difficulty`) VALUES ({}, {}, {})",
-                player->GetGUID().GetCounter(), pending->mapId, pending->difficulty);
+                player->GetGUID().GetCounter(), pending->dungeonId, pending->difficulty);
 
             // Teleport back to homebind
             player->TeleportTo(player->m_homebindMapId,
@@ -448,7 +469,7 @@ public:
         {
             ObjectGuid const leaderGuid = group ? group->GetLeaderGUID() : player->GetGUID();
             bool matches = existing->state == CHALLENGE_STATE_RUNNING
-                && existing->mapId == pending->mapId && existing->difficulty == pending->difficulty
+                && existing->dungeonId == pending->dungeonId && existing->difficulty == pending->difficulty
                 && existing->leaderGuid == leaderGuid
                 && existing->participants.size() == (group ? group->GetMembersCount() : 1)
                 && existing->participants.count(player->GetGUID());
@@ -475,7 +496,7 @@ public:
 
         // Create the challenge run
         ChallengeRun* run = sDungeonChallengeMgr->CreateChallengeRun(
-            instanceId, pending->mapId, pending->difficulty, player);
+            instanceId, pending->dungeonId, pending->difficulty, player);
 
         if (!run)
         {
@@ -508,19 +529,22 @@ public:
 
         // Start immediately - assign affixes and start the run
         sDungeonChallengeMgr->AssignAffixesToCreatures(run, map);
+        sDungeonChallengeMgr->OpenStartDoors(run, map);
         sDungeonChallengeMgr->StartRun(run);
 
-        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(run->mapId);
+        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(run->dungeonId);
         std::string dungeonName = info ? info->name : "Unknown";
+
+        std::string const affixNote = run->affixes.empty() ? ""
+            : fmt::format(" | About {}% of the enemies carry the affixes.", sDungeonChallengeMgr->GetAffixPercentage());
 
         // Notify all participants (group or solo)
         auto notifyPlayer = [&](Player* p)
         {
             ChatHandler(p->GetSession()).PSendSysMessage(
                 "|cff00ff00[Dungeon Challenge]|r |cffff8000{}|r Level |cffff8000{}|r started! "
-                "Timer: |cffffff00{} minutes|r | Bosses: |cff00ff00{}|r | "
-                "~15%% of mobs have ALL available affixes!",
-                dungeonName, run->difficulty, run->timerDuration / 60, run->totalBosses);
+                "Timer: |cffffff00{} minutes|r | Bosses: |cff00ff00{}|r{}",
+                dungeonName, run->difficulty, run->timerDuration / 60, run->totalBosses, affixNote);
         };
 
         if (group)
@@ -556,6 +580,7 @@ public:
         run->deathCount++;
         run->penaltyTime += sDungeonChallengeMgr->GetDeathPenalty();
         sDungeonChallengeMgr->SaveActiveRun(run);
+        sDungeonChallengeMgr->SendTrackerMessage(run, fmt::format("DEATH;{};{}", run->deathCount, run->penaltyTime));
 
         // Notify all participants (group or solo)
         auto notifyDeath = [&](Player* p)
@@ -663,7 +688,7 @@ private:
         // Player abandoned the run mid-way — end it and send everyone home
         sDungeonChallengeMgr->FailRun(run);
 
-        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(run->mapId);
+        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(run->dungeonId);
         std::string dungeonName = info ? info->name : "Unknown";
 
         for (auto const& guid : run->participants)
@@ -1010,68 +1035,8 @@ public:
             }
         }
 
-        // Check if this was a boss (rank >= 3, world boss, or dungeon boss)
-        if (IsChallengeBoss(creature))
-        {
-            // Grouped encounter (e.g. the Malachar trio in FL Ak'Tazia):
-            // all members share one boss credit, granted when the LAST
-            // living member of the group dies. Earlier member kills are
-            // not counted, announced, or snapshotted.
-            bool countKill = true;
-            if (uint32 groupId = sDungeonChallengeMgr->GetBossGroupId(creature->GetEntry()))
-            {
-                for (auto const& pair : map->GetCreatureBySpawnIdStore())
-                {
-                    Creature* other = pair.second;
-                    if (!other || other == creature || !other->IsAlive())
-                        continue;
-                    if (sDungeonChallengeMgr->GetBossGroupId(other->GetEntry()) == groupId)
-                    {
-                        countKill = false;
-                        break;
-                    }
-                }
-            }
-
-            if (countKill)
-            {
-                run->bossesKilled++;
-                bool isFinalBoss = run->AllBossesKilled();
-
-                std::string bossName = creature->GetName();
-
-                // Combat time (idea 8): from the first player hit to the kill.
-                uint32 combatTime = 0;
-                if (auto* bossData = creature->CustomData.Get<CreatureChallengeData>("mod-dungeon-challenge"))
-                    if (bossData->engageTimeMs)
-                        combatTime = uint32((uint64(GameTime::GetGameTimeMS().count()) - bossData->engageTimeMs) / IN_MILLISECONDS);
-
-                Map::PlayerList const& players = map->GetPlayers();
-                for (auto const& ref : players)
-                {
-                    if (Player* player = ref.GetSource())
-                    {
-                        ChatHandler(player->GetSession()).PSendSysMessage(
-                            "|cff00ff00[Dungeon Challenge]|r Boss |cffff8000{}|r defeated! ({}/{}) - fight |cffffff00{}|r",
-                            bossName, run->bossesKilled, run->totalBosses, FormatDuration(combatTime));
-                    }
-                }
-
-                run->lastBossName = bossName;
-                run->lastBossCombatTime = combatTime;
-
-                // Save boss kill snapshot
-                sDungeonChallengeMgr->SaveBossKillSnapshot(run, creature, isFinalBoss, isFinalBoss && !run->IsTimedOut(), combatTime);
-                if (!isFinalBoss)
-                    sDungeonChallengeMgr->SaveActiveRun(run);
-
-                // Check completion
-                if (isFinalBoss)
-                {
-                    sDungeonChallengeMgr->CompleteRun(run);
-                }
-            }
-        }
+        // The boss credit is given in DungeonChallengeUnitScript::OnUnitDeath, which
+        // also sees a killing blow by a pet and a boss that dies by its script.
 
         // Process affix on-death effects
         auto* creatureData = creature->CustomData.GetDefault<CreatureChallengeData>("mod-dungeon-challenge");
@@ -1138,6 +1103,7 @@ private:
 
             // Apply difficulty damage scaling (level and dungeon factor, as the parent)
             copyData->extraDamageMultiplier = sDungeonChallengeMgr->GetCreatureDamageMultiplier(copy, run->difficulty);
+            copyData->meleeDamageMultiplier = parentData->meleeDamageMultiplier;
             copyData->healthMultiplier = parentData->healthMultiplier;
 
             // Only original (generation 0) drops loot; all splits don't
@@ -1187,8 +1153,9 @@ public:
         if (creature)
         {
             auto* creatureData = creature->CustomData.GetDefault<CreatureChallengeData>("mod-dungeon-challenge");
-            if (creatureData->extraDamageMultiplier != 1.0f)
-                damage = static_cast<uint32>(damage * creatureData->extraDamageMultiplier);
+            float const factor = creatureData->extraDamageMultiplier * creatureData->meleeDamageMultiplier;
+            if (factor != 1.0f)
+                damage = static_cast<uint32>(damage * factor);
 
             // Hell Touched: extra 666 unmitigatable fire+shadow damage + debuff
             if (creatureData->HasAffix(AFFIX_HELL_TOUCHED))
@@ -1375,6 +1342,28 @@ public:
             data->engageTimeMs = uint64(GameTime::GetGameTimeMS().count());
     }
 
+    // Boss credit. OnPlayerCreatureKill comes only for a killing blow by the
+    // player character: a pet's or totem's last hit and a scripted death (Kael'thas
+    // in Magisters' Terrace kills himself at 1 health) would leave the run open.
+    // Listed bosses count however they die; elsewhere the players' side has to
+    // land the blow, because a script may also clean up with a kill.
+    void OnUnitDeath(Unit* unit, Unit* killer) override
+    {
+        Creature* creature = unit ? unit->ToCreature() : nullptr;
+        if (!creature || !sDungeonChallengeMgr->IsEnabled())
+            return;
+        Map* map = creature->FindMap();
+        if (!map || !map->IsDungeon())
+            return;
+        ChallengeRun* run = sDungeonChallengeMgr->GetChallengeRun(map->GetInstanceId());
+        if (!run || run->state != CHALLENGE_STATE_RUNNING || !sDungeonChallengeMgr->IsChallengeBoss(creature))
+            return;
+        if (!sDungeonChallengeMgr->HasListedBosses(run)
+            && !(killer && killer->GetCharmerOrOwnerPlayerOrPlayerItself()))
+            return;
+        sDungeonChallengeMgr->CreditBossKill(run, creature);
+    }
+
     void OnUnitEnterEvadeMode(Unit* unit, uint8 /*evadeReason*/) override
     {
         if (Creature* creature = unit ? unit->ToCreature() : nullptr)
@@ -1551,7 +1540,7 @@ private:
                 {
                     if (Player* player = ref.GetSource())
                     {
-                        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(run->mapId);
+                        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(run->dungeonId);
                         std::string dungeonName = info ? info->name : "Unknown";
                         ChatHandler(player->GetSession()).PSendSysMessage(
                             "|cff00ff00[Dungeon Challenge]|r |cffff8000GO!|r "
@@ -1689,16 +1678,18 @@ public:
             return true;
         }
 
-        handler->PSendSysMessage("Run: map {} level {} state {}{} | elapsed {} + penalty {}s of {} | bosses {}/{} | deaths {}",
-            run->mapId, run->difficulty, uint32(run->state), run->restored ? " (restored)" : "",
+        handler->PSendSysMessage("Run: dungeon {} level {} state {}{} | elapsed {} + penalty {}s of {} | bosses {}/{} | deaths {}",
+            run->dungeonId, run->difficulty, uint32(run->state), run->restored ? " (restored)" : "",
             FormatDuration(run->elapsedTime), run->penaltyTime, FormatDuration(run->timerDuration),
             run->bossesKilled, run->totalBosses, run->deathCount);
         handler->PSendSysMessage("Affixes (week {}): {}", run->affixWeek, AffixNames(run->affixes));
         if (!run->lastBossName.empty())
             handler->PSendSysMessage("Last boss: {} - fight {}", run->lastBossName, FormatDuration(run->lastBossCombatTime));
-        DungeonScale const& scale = sDungeonChallengeMgr->GetScale(run->mapId);
+        DungeonScale const& scale = sDungeonChallengeMgr->GetScale(run->dungeonId);
         handler->PSendSysMessage("Dungeon factors: trash health {:.2f} damage {:.2f} | boss health {:.2f} damage {:.2f} | uplift {}",
             scale.trashHealth, scale.trashDamage, scale.bossHealth, scale.bossDamage, uint32(scale.upliftLevel));
+        if (scale.trashMelee != 1.0f || scale.bossMelee != 1.0f)
+            handler->PSendSysMessage("Melee factors on top: trash {:.2f} | boss {:.2f}", scale.trashMelee, scale.bossMelee);
 
         if (Creature* target = handler->getSelectedCreature())
         {
@@ -1719,16 +1710,21 @@ public:
     }
 
     // Live tuning of a dungeon's factors, until the next reload or restart.
-    static bool HandleScale(ChatHandler* handler, uint32 mapId, float trashHealth, float trashDamage, float bossHealth, float bossDamage)
+    static bool HandleScale(ChatHandler* handler, uint32 dungeonId, float trashHealth, float trashDamage, float bossHealth, float bossDamage,
+        Optional<float> trashMelee, Optional<float> bossMelee)
     {
-        DungeonScale scale = sDungeonChallengeMgr->GetScale(mapId);
+        DungeonScale scale = sDungeonChallengeMgr->GetScale(dungeonId);
         scale.trashHealth = std::max(0.01f, trashHealth);
         scale.trashDamage = std::max(0.0f, trashDamage);
         scale.bossHealth  = std::max(0.01f, bossHealth);
         scale.bossDamage  = std::max(0.0f, bossDamage);
-        sDungeonChallengeMgr->SetScale(mapId, scale);
-        handler->PSendSysMessage("Dungeon Challenge map {}: trash health {:.2f} damage {:.2f}, boss health {:.2f} damage {:.2f} until the next reload (new runs and newly scaled creatures).",
-            mapId, scale.trashHealth, scale.trashDamage, scale.bossHealth, scale.bossDamage);
+        if (trashMelee)
+            scale.trashMelee = std::max(0.0f, *trashMelee);
+        if (bossMelee)
+            scale.bossMelee = std::max(0.0f, *bossMelee);
+        sDungeonChallengeMgr->SetScale(dungeonId, scale);
+        handler->PSendSysMessage("Dungeon Challenge dungeon {}: trash health {:.2f} damage {:.2f} melee {:.2f}, boss health {:.2f} damage {:.2f} melee {:.2f} until the next reload (new runs and newly scaled creatures).",
+            dungeonId, scale.trashHealth, scale.trashDamage, scale.trashMelee, scale.bossHealth, scale.bossDamage, scale.bossMelee);
         return true;
     }
 
@@ -1756,10 +1752,10 @@ public:
 
     // Starts a run for the GM (and the GM's group) as the NPC does: heroic,
     // teleport to the entrance, the run begins on entry.
-    static bool HandleStart(ChatHandler* handler, uint32 mapId, uint32 level)
+    static bool HandleStart(ChatHandler* handler, uint32 dungeonId, uint32 level)
     {
         Player* player = handler->GetSession()->GetPlayer();
-        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(mapId);
+        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(dungeonId);
         if (!info || !level || level > sDungeonChallengeMgr->GetMaxDifficulty())
         {
             handler->SendSysMessage("Unknown or disabled dungeon, or a level out of range.");
@@ -1777,8 +1773,10 @@ public:
         else
             player->SetDungeonDifficulty(DUNGEON_DIFFICULTY_HEROIC);
         player->SendDungeonDifficulty(group != nullptr);
+        uint32 const mapId = info->GetMapId();
         sDungeonChallengeMgr->ReleaseOldInstances(player, mapId);
 
+        ChallengeStartScope const noRequirements(mapId);
         if (group)
         {
             for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
@@ -1788,7 +1786,7 @@ public:
         else
             player->TeleportTo(mapId, info->entranceX, info->entranceY, info->entranceZ, info->entranceO);
 
-        sDungeonChallengePending->AddPending(player->GetGUID(), mapId, level);
+        sDungeonChallengePending->AddPending(player->GetGUID(), dungeonId, level);
         handler->PSendSysMessage("Dungeon Challenge {} level {} starting.", info->name, level);
         return true;
     }
@@ -1826,6 +1824,24 @@ public:
 // Registration
 // ============================================================================
 
+// ============================================================================
+// Doors: opened when their grid loads during a run
+// ============================================================================
+
+class DungeonChallengeDoorScript : public AllGameObjectScript
+{
+public:
+    DungeonChallengeDoorScript() : AllGameObjectScript("DungeonChallengeDoorScript") { }
+
+    void OnGameObjectAddWorld(GameObject* go) override
+    {
+        if (!sDungeonChallengeMgr->IsEnabled() || !go->GetInstanceId())
+            return;
+        if (ChallengeRun const* run = sDungeonChallengeMgr->GetChallengeRun(go->GetInstanceId()))
+            sDungeonChallengeMgr->OpenStartDoor(run, go);
+    }
+};
+
 void AddSC_dungeon_challenge_scripts()
 {
     new npc_dc_lightning_sphere();
@@ -1836,4 +1852,5 @@ void AddSC_dungeon_challenge_scripts()
     new DungeonChallengeCreatureDeathScript();
     new DungeonChallengeTimerScript();
     new DungeonChallengeUnitScript();
+    new DungeonChallengeDoorScript();
 }

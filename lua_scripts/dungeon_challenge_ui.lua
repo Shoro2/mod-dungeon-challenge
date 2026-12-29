@@ -1,6 +1,7 @@
 -- ============================================================================
--- mod-dungeon-challenge: AIO Client UI
--- This file is sent to the WoW client via AIO and creates a proper UI frame.
+-- mod-dungeon-challenge: AIO client file 2 of 2, the window
+-- The list of dungeons and the detail page. The run's tracker is
+-- dungeon_challenge_tracker.lua, which loads first.
 -- ============================================================================
 
 local AIO = AIO or require("AIO")
@@ -11,1340 +12,1025 @@ if AIO.AddAddon() then
     return
 end
 
--- ============================================================================
--- CLIENT-SIDE CODE BELOW
--- ============================================================================
-
 -- FLUI (fl-lua-scripts AIO_UI/, the Forgotten Land window kit) draws the
 -- windows and the run HUD in the player's theme.
 local FLUI = assert(FLUI, "Dungeon Challenge needs AIO_UI/FLUI_Client.lua loaded first")
-local TAB_TOP = FLUI.HEADER + 2
+local DifficultyColorHex = assert(DC_Run, "Dungeon Challenge needs dungeon_challenge_tracker.lua loaded first").LevelColor
 
--- Saved variables for UI position
-AIO.AddSavedVarChar("DChallenge_UIPos")
-DChallenge_UIPos = DChallenge_UIPos or {}
-
--- ============================================================================
--- Local State
--- ============================================================================
-
-local dungeonData = {}
-local affixData = {}
-local config = {}
-local selectedDungeon = nil    -- index into dungeonData
-local selectedDifficulty = nil
-local currentTab = "dungeons"
+-- What this character chose: favourites, filter, order, the last dungeon.
+AIO.AddSavedVarChar("DChallenge_Prefs")
+DChallenge_Prefs = DChallenge_Prefs or {}
 
 -- ============================================================================
--- Color Helpers
+-- Layout (look A, Chris 2026-12-29: "1. a")
 -- ============================================================================
 
-local function DifficultyColor(diff)
-    if diff <= 20 then
-        return 0.0, 1.0, 0.0
-    elseif diff <= 40 then
-        return 1.0, 1.0, 0.0
-    elseif diff <= 60 then
-        return 1.0, 0.5, 0.0
-    elseif diff <= 80 then
-        return 1.0, 0.2, 0.0
-    else
-        return 1.0, 0.0, 0.0
-    end
-end
+local FRAME_W, FRAME_H = 800, 580
+local TOP = FLUI.HEADER + 2
+local BODY = 74                                   -- top of the three columns
+local BODY_H = 460
+local NAV_X, NAV_W, NAV_STEP = 20, 144, 27
+local ROW_X, ROW_W, ROW_H, ROW_STEP, ROWS = 176, 240, 44, 46, 10
+local DETAIL_X, DETAIL_W = 452, 326
+local PAD, INNER_W = 12, 302                      -- inside the detail panel
+local ANSWER_TIMEOUT = 10
 
-local function DifficultyColorHex(diff)
-    if diff <= 20 then return "|cff00ff00"
-    elseif diff <= 40 then return "|cffffff00"
-    elseif diff <= 60 then return "|cffff8000"
-    elseif diff <= 80 then return "|cffff3300"
-    else return "|cffff0000"
-    end
-end
+local WHITE = "Interface\\Buttons\\WHITE8x8"
+local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+
+local CATEGORIES = {
+    { id = 0, name = "All dungeons" },
+    { id = 1, name = "Wrath" },
+    { id = 2, name = "Burning Crusade" },
+    { id = 3, name = "Classic" },
+    { id = 4, name = "Forgotten Land" },
+    { id = 5, name = "Turtle WoW" },
+    { id = 6, name = "Delves" },
+}
+local CATEGORY_NAMES = {}
+for _, c in ipairs(CATEGORIES) do CATEGORY_NAMES[c.id] = c.name end
+
+-- ============================================================================
+-- State
+-- ============================================================================
+
+local prefs = DChallenge_Prefs
+prefs.favourites = prefs.favourites or {}
+prefs.category = prefs.category or 0
+prefs.sort = prefs.sort or "name"
+
+local config = { maxLevel = 100, health = 0, damage = 0, deathPenalty = 0, affixPercent = 0,
+    gold = 0, paragonXP = 0, rewards = {} }
+local affixes = {}         -- this week's, by the level they start at
+local dungeons = {}        -- every dungeon of the server
+local dungeonById = {}
+local shownDungeons = {}   -- after search and filter, in order
+local ownBest = {}         -- dungeon id -> { in time, at all } (highest level)
+local serverBest = {}      -- dungeon id -> highest level
+local chosenLevel = {}     -- dungeon id -> level picked in this session
+local listState = "none"   -- none, loading, ready
+local selected             -- the dungeon on the detail page
+local currentTab = "challenge"
+local waitUntil = {}       -- "start", "list", "page" -> GetTime() of the timeout
+
+-- ============================================================================
+-- Helpers
+-- ============================================================================
 
 local function FormatTime(seconds)
-    local m = math.floor(seconds / 60)
-    local s = seconds % 60
-    return string.format("%d:%02d", m, s)
+    return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
 end
 
--- ============================================================================
--- Calculation Helpers
--- ============================================================================
-
-local function GetHPMult(diff)
-    return 1.0 + ((config.hpMultPerLevel or 0.15) * diff)
+local function BossCount(n)
+    return n == 1 and "1 boss" or n .. " bosses"
 end
 
-local function GetDMGMult(diff)
-    return 1.0 + ((config.dmgMultPerLevel or 0.08) * diff)
+local function Ask(handler, ...)
+    AIO.Msg():Add("DungeonChallenge", handler, ...):Send()
 end
 
-local function GetAffixesForDifficulty(diff)
-    local result = {}
-    for _, a in ipairs(affixData) do
-        if diff >= a.minDiff then
-            table.insert(result, a)
+local function ClickSound()
+    PlaySound("igMainMenuOptionCheckBoxOn")
+end
+
+local function NewText(parent, font, x, y, width, justify)
+    local fs = parent:CreateFontString(nil, "OVERLAY", font)
+    fs:SetPoint("TOPLEFT", x, -y)
+    fs:SetJustifyH(justify or "LEFT")
+    if width then
+        fs:SetWidth(width)
+        fs:SetWordWrap(false)
+    end
+    return fs
+end
+
+local function Tooltip(frame, build)
+    frame:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        build(self)
+        GameTooltip:Show()
+    end)
+    frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+local function BestInTime(id)
+    return ownBest[id] and ownBest[id][1] or 0
+end
+
+local function BestAtAll(id)
+    return ownBest[id] and ownBest[id][2] or 0
+end
+
+-- The server's pictures are the client's own art: dungeon finder backgrounds
+-- (256 x 128, dark, a few empty pixels around) and loading screens (square
+-- files the client draws at 4:3). These cut the middle out for the detail page
+-- and a square for a list row.
+local function IsFinderArt(path)
+    return path:find("LFGFrame", 1, true) ~= nil
+end
+
+local LOW_HORIZON = { LoadScreenForgotten = true, LoadScreenMurloc = true, LoadScreenAzalan = true,
+    Xalabath = true, aktazia = true, Icedragonslair = true, HeartOceandungeon = true, geneticarchive = true,
+    akleia = true, Yelma = true }
+
+local function SetBanner(texture, path)
+    texture:SetTexture(path)
+    if IsFinderArt(path) then
+        texture:SetTexCoord(0.016, 0.984, 0.19, 0.865)
+    elseif LOW_HORIZON[path:match("([^\\]+)$")] then
+        texture:SetTexCoord(0, 1, 0.282, 0.747)
+    else
+        texture:SetTexCoord(0, 1, 0.306, 0.771)
+    end
+end
+
+local function SetRowIcon(texture, dungeon)
+    if dungeon.icon ~= "" then
+        texture:SetTexture(dungeon.icon)
+        texture:SetTexCoord(0, 1, 0, 1)
+    elseif dungeon.picture ~= "" then
+        texture:SetTexture(dungeon.picture)
+        if IsFinderArt(dungeon.picture) then
+            texture:SetTexCoord(0.266, 0.734, 0.03, 0.97)
+        else
+            texture:SetTexCoord(0.35, 0.65, 0.33, 0.73)
         end
+    else
+        texture:SetTexture(UNKNOWN_ICON)
+        texture:SetTexCoord(0, 1, 0, 1)
     end
-    return result
-end
-
-local function AffixSpellLink(a)
-    if a.spellId then
-        return string.format("|cffff8000|Hspell:%d|h[%s]|h|r", a.spellId, a.name)
-    end
-    return "|cffff8000" .. a.name .. "|r"
 end
 
 -- ============================================================================
--- Main Frame
+-- Main window
 -- ============================================================================
 
--- Movable, Escape closes, position saved per character; title and close button from FLUI
+-- Movable, Escape closes, position and size saved per character: all from FLUI.
 local MainFrame = FLUI.Window("DungeonChallengeFrame", {
-    width = 676, height = 589, point = { "CENTER", 0, 50 },
-    title = "Dungeon Challenge", icon = "Interface/Icons/Achievement_Dungeon_ClassicDungeonMaster",
+    width = FRAME_W, height = FRAME_H, point = { "CENTER", 0, 30 },
+    title = "Dungeon Challenge", icon = "Interface\\Icons\\Achievement_Dungeon_ClassicDungeonMaster",
 })
 
--- ============================================================================
--- Tab Buttons
--- ============================================================================
+local RefreshList, RefreshDetail, RefreshPage -- defined below
 
-local TAB_NAMES = {
-    { key = "dungeons",    label = "Dungeons" },
-    { key = "leaderboard", label = "Leaderboard" },
-    { key = "myruns",      label = "My Runs" },
-    { key = "records",     label = "Records" },
+-- One line for the server's answers, under the detail page.
+local statusText = NewText(MainFrame, "GameFontHighlightSmall", DETAIL_X + 4, 545, 310)
+
+local function SetStatus(text, refused)
+    statusText:SetFontObject(refused and GameFontRedSmall or GameFontHighlightSmall)
+    statusText:SetText(text or "")
+end
+
+-- ----------------------------------------------------------------------------
+-- Search and order
+-- ----------------------------------------------------------------------------
+
+local search = CreateFrame("EditBox", "DCSearch", MainFrame, "InputBoxTemplate")
+search:SetSize(140, 20)
+search:SetPoint("TOPLEFT", NAV_X + 6, -TOP)
+search:SetAutoFocus(false)
+search:SetMaxLetters(40)
+
+local searchHint = search:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+searchHint:SetPoint("LEFT", 1, 0)
+searchHint:SetText("Dungeon or boss")
+
+local function SearchWords()
+    local words = {}
+    for word in search:GetText():lower():gmatch("%S+") do table.insert(words, word) end
+    return words
+end
+
+local SORTS = {
+    { key = "name", label = "Name", width = 56 },
+    { key = "time", label = "Time", width = 50 },
+    { key = "best", label = "Your best", width = 74 },
+}
+local sortButtons = {}
+
+NewText(MainFrame, "GameFontDisableSmall", ROW_X + 2, TOP + 4):SetText("Sort by")
+do
+    local x = ROW_X + 48
+    for _, sort in ipairs(SORTS) do
+        local b = FLUI.Button(MainFrame, sort.label, sort.width, 20, "DCSort_" .. sort.key, { small = true })
+        b:SetPoint("TOPLEFT", x, -TOP)
+        b:SetScript("OnClick", function()
+            ClickSound()
+            prefs.sort = sort.key
+            RefreshList(true)
+        end)
+        sortButtons[sort.key] = b
+        x = x + sort.width + 4
+    end
+end
+
+local function SortKey(name)
+    return (name:lower():gsub("^the ", ""))
+end
+
+local ORDER = {
+    name = function(a, b) return a.sortName < b.sortName end,
+    time = function(a, b)
+        if a.timer ~= b.timer then return a.timer < b.timer end
+        return a.sortName < b.sortName
+    end,
+    best = function(a, b)
+        if BestInTime(a.id) ~= BestInTime(b.id) then return BestInTime(a.id) > BestInTime(b.id) end
+        if BestAtAll(a.id) ~= BestAtAll(b.id) then return BestAtAll(a.id) > BestAtAll(b.id) end
+        return a.sortName < b.sortName
+    end,
 }
 
+-- ----------------------------------------------------------------------------
+-- Left column: categories, and three filters that work inside a category
+-- ----------------------------------------------------------------------------
+
+local STATES = {
+    { key = "favourites", name = "Favourites", test = function(d) return prefs.favourites[d.id] end },
+    { key = "open", name = "Not beaten yet", test = function(d) return BestAtAll(d.id) == 0 end },
+    { key = "intime", name = "Beaten in time", test = function(d) return BestInTime(d.id) > 0 end },
+}
+
+local function InCategory(dungeon, category)
+    return category == 0 or dungeon.category == category
+end
+
+local function NavButton(name, y, onClick)
+    local b = CreateFrame("Button", nil, MainFrame)
+    b:SetSize(NAV_W, 26)
+    b:SetPoint("TOPLEFT", NAV_X, -y)
+    b.mark = FLUI.Selection(b)
+    FLUI.Hover(b)
+    b.text = b:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    b.text:SetPoint("LEFT", 8, 0)
+    b.text:SetText(name)
+    b.count = b:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    b.count:SetPoint("RIGHT", -8, 0)
+    b:SetScript("OnClick", function()
+        ClickSound()
+        onClick()
+        search:SetText("")
+        search:ClearFocus()
+        RefreshList(true)
+    end)
+    return b
+end
+
+local categoryButtons, stateButtons = {}, {}
+do
+    local y = BODY
+    for _, category in ipairs(CATEGORIES) do
+        categoryButtons[category.id] = NavButton(category.name, y, function() prefs.category = category.id end)
+        y = y + NAV_STEP
+    end
+    y = y + 8
+    local line = FLUI.Line(MainFrame)
+    line:SetPoint("TOPLEFT", NAV_X + 4, -y)
+    line:SetSize(NAV_W - 8, 1)
+    y = y + 8
+    for _, state in ipairs(STATES) do
+        local b = NavButton(state.name, y, function()
+            prefs.state = prefs.state ~= state.key and state.key or nil
+        end)
+        Tooltip(b, function()
+            GameTooltip:AddLine(state.name, 1, 0.82, 0)
+            GameTooltip:AddLine("Shows only these dungeons of the chosen group. Click again to show all of them.", 1, 1, 1, true)
+        end)
+        stateButtons[state.key] = b
+        y = y + NAV_STEP
+    end
+
+    local divider = FLUI.Line(MainFrame)
+    divider:SetPoint("TOPLEFT", ROW_X - 6, -BODY)
+    divider:SetSize(1, BODY_H)
+end
+
+-- ----------------------------------------------------------------------------
+-- Middle column: the list
+-- ----------------------------------------------------------------------------
+
+local rows = {}
+local scroll = CreateFrame("ScrollFrame", "DCListScroll", MainFrame, "FauxScrollFrameTemplate")
+scroll:SetPoint("TOPLEFT", ROW_X, -BODY)
+scroll:SetSize(ROW_W, BODY_H)
+
+local listHint = NewText(MainFrame, "GameFontDisable", ROW_X + 8, BODY + 12, ROW_W - 16)
+local footer = NewText(MainFrame, "GameFontDisableSmall", NAV_X + 4, 548, 380)
+
+local function Select(dungeon)
+    if selected == dungeon then return end
+    selected = dungeon
+    prefs.selected = dungeon and dungeon.id or nil
+    if waitUntil.start == nil then SetStatus() end
+    RefreshDetail()
+end
+
+local function BuildRow(index)
+    local row = CreateFrame("Button", "DCRow" .. index, MainFrame)
+    row:SetSize(ROW_W, ROW_H)
+    row:SetPoint("TOPLEFT", ROW_X, -(BODY + (index - 1) * ROW_STEP))
+    row.mark = FLUI.Selection(row)
+    FLUI.Hover(row)
+
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(32, 32)
+    row.icon:SetPoint("TOPLEFT", 6, -6)
+    row.star = row:CreateTexture(nil, "OVERLAY")
+    row.star:SetSize(14, 14)
+    row.star:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", 4, -4)
+    row.star:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
+
+    row.name = NewText(row, "GameFontNormal", 46, 8, 148)
+    row.info = NewText(row, "GameFontHighlightSmall", 46, 25, 148)
+    row.best = NewText(row, "GameFontNormal", ROW_W - 48, 8, 42, "RIGHT")
+    row.bestLabel = NewText(row, "GameFontDisableSmall", ROW_W - 48, 25, 42, "RIGHT")
+
+    local line = FLUI.Line(row, true)
+    line:SetPoint("BOTTOMLEFT", 2, -1)
+    line:SetSize(ROW_W - 4, 1)
+
+    row:SetScript("OnClick", function(self)
+        ClickSound()
+        search:ClearFocus()
+        Select(self.dungeon)
+        RefreshList()
+    end)
+    return row
+end
+
+for i = 1, ROWS do rows[i] = BuildRow(i) end
+
+local function RefreshRows()
+    FauxScrollFrame_Update(scroll, #shownDungeons, ROWS, ROW_STEP)
+    local offset = FauxScrollFrame_GetOffset(scroll)
+    for i, row in ipairs(rows) do
+        local d = shownDungeons[offset + i]
+        row.dungeon = d
+        if d then
+            SetRowIcon(row.icon, d)
+            -- a wing shows its map above and its own name below
+            local map, wing = d.name:match("^(.-): (.+)$")
+            row.name:SetText(map or d.name)
+            row.info:SetText((wing or BossCount(d.bossCount))
+                .. "  \194\183  " .. d.timer .. " min")
+            local inTime, atAll = BestInTime(d.id), BestAtAll(d.id)
+            if inTime > 0 then
+                row.best:SetText(DifficultyColorHex(inTime) .. inTime .. "|r")
+                row.bestLabel:SetText("in time")
+            elseif atAll > 0 then
+                row.best:SetText("|cff999999" .. atAll .. "|r")
+                row.bestLabel:SetText("too late")
+            else
+                row.best:SetText("")
+                row.bestLabel:SetText("not yet")
+            end
+            if prefs.favourites[d.id] then row.star:Show() else row.star:Hide() end
+            if d == selected then row.mark:Show() else row.mark:Hide() end
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+end
+
+scroll:SetScript("OnVerticalScroll", function(self, offset)
+    FauxScrollFrame_OnVerticalScroll(self, offset, ROW_STEP, RefreshRows)
+end)
+
+local function ScrollTo(offset)
+    offset = math.max(0, math.min(offset, #shownDungeons - ROWS))
+    FauxScrollFrame_SetOffset(scroll, offset)
+    DCListScrollScrollBar:SetValue(offset * ROW_STEP)
+end
+
+-- toTop: the filter or the order changed, so the list starts at its top again.
+RefreshList = function(toTop)
+    local words = SearchWords()
+    local searching = #words > 0
+    local state
+    for _, s in ipairs(STATES) do
+        if s.key == prefs.state then state = s end
+    end
+
+    wipe(shownDungeons)
+    for _, d in ipairs(dungeons) do
+        local fits
+        if searching then -- a search looks through every dungeon
+            fits = true
+            for _, word in ipairs(words) do
+                if not d.searchText:find(word, 1, true) then fits = false end
+            end
+        else
+            fits = InCategory(d, prefs.category) and (not state or state.test(d))
+        end
+        if fits then table.insert(shownDungeons, d) end
+    end
+    table.sort(shownDungeons, ORDER[prefs.sort] or ORDER.name)
+
+    for _, category in ipairs(CATEGORIES) do
+        local n = 0
+        for _, d in ipairs(dungeons) do
+            if InCategory(d, category.id) then n = n + 1 end
+        end
+        local b = categoryButtons[category.id]
+        b.count:SetText(listState == "ready" and n or "")
+        if not searching and prefs.category == category.id then b.mark:Show() else b.mark:Hide() end
+    end
+    for _, s in ipairs(STATES) do
+        local n = 0
+        for _, d in ipairs(dungeons) do
+            if InCategory(d, prefs.category) and s.test(d) then n = n + 1 end
+        end
+        local b = stateButtons[s.key]
+        b.count:SetText(listState == "ready" and n or "")
+        if not searching and state == s then b.mark:Show() else b.mark:Hide() end
+    end
+    for key, b in pairs(sortButtons) do b:SetSelected(key == prefs.sort) end
+
+    if listState ~= "ready" then
+        listHint:SetText(listState == "loading" and "Loading ..." or "No answer from the server.")
+        footer:SetText("")
+    else
+        listHint:SetText(#shownDungeons == 0 and "No dungeon fits." or "")
+        footer:SetText(string.format("%d of %d dungeons", #shownDungeons, #dungeons))
+    end
+    if toTop then ScrollTo(0) end
+    RefreshRows()
+end
+
+search:SetScript("OnTextChanged", function(self)
+    if self:GetText() == "" and not self.focused then searchHint:Show() else searchHint:Hide() end
+    RefreshList(true)
+end)
+search:SetScript("OnEditFocusGained", function(self)
+    self.focused = true
+    searchHint:Hide()
+end)
+search:SetScript("OnEditFocusLost", function(self)
+    self.focused = false
+    if self:GetText() == "" then searchHint:Show() end
+end)
+search:SetScript("OnEscapePressed", function(self)
+    self:SetText("")
+    self:ClearFocus()
+end)
+search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+
+-- ----------------------------------------------------------------------------
+-- Right column: the detail page
+-- ----------------------------------------------------------------------------
+
+local Detail = FLUI.Panel(MainFrame, "DCDetail")
+Detail:SetPoint("TOPLEFT", DETAIL_X, -BODY)
+Detail:SetSize(DETAIL_W, BODY_H + 2)
+
+local art = CreateFrame("Frame", nil, Detail)
+art:SetPoint("TOPLEFT", 4, -4)
+art:SetSize(DETAIL_W - 8, 110)
+local banner = art:CreateTexture(nil, "BACKGROUND")
+banner:SetAllPoints()
+-- the finder's backgrounds are dark: the same picture added once more
+local bannerLight = art:CreateTexture(nil, "BORDER")
+bannerLight:SetAllPoints()
+bannerLight:SetBlendMode("ADD")
+bannerLight:SetVertexColor(0.9, 0.9, 0.9)
+local shade = art:CreateTexture(nil, "ARTWORK")
+shade:SetTexture(WHITE)
+shade:SetPoint("BOTTOMLEFT")
+shade:SetPoint("BOTTOMRIGHT")
+shade:SetHeight(62)
+shade:SetGradientAlpha("VERTICAL", 0.02, 0.02, 0.04, 0.95, 0.02, 0.02, 0.04, 0)
+
+local detailName = NewText(art, "GameFontNormalLarge", 8, 68, 300)
+local detailInfo = NewText(art, "GameFontHighlightSmall", 8, 90, 300)
+
+local star = CreateFrame("Button", "DCFavourite", art)
+star:SetSize(20, 20)
+star:SetPoint("TOPRIGHT", -6, -6)
+star.icon = star:CreateTexture(nil, "ARTWORK")
+star.icon:SetAllPoints()
+star.icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
+star:SetScript("OnClick", function()
+    if not selected then return end
+    ClickSound()
+    prefs.favourites[selected.id] = not prefs.favourites[selected.id] or nil
+    RefreshDetail()
+    RefreshList()
+end)
+Tooltip(star, function()
+    GameTooltip:AddLine("Favourite", 1, 0.82, 0)
+    GameTooltip:AddLine("Click to add this dungeon to your favourites or to take it out.", 1, 1, 1, true)
+end)
+
+local TABS = {
+    { key = "challenge", label = "Challenge" },
+    { key = "leaderboard", label = "Leaderboard" },
+    { key = "myruns", label = "My runs" },
+    { key = "records", label = "Records" },
+}
 local tabButtons = {}
-
--- Marks tab index as the open one.
-local function MarkTab(index)
-    for i, tb in ipairs(tabButtons) do
-        tb:SetSelected(i == index)
-    end
-end
-
-local function CreateTabButton(parent, index, tabInfo)
-    local btn = FLUI.Button(parent, tabInfo.label, 156, 28, "DCTab_" .. tabInfo.key)
-    btn:SetPoint("TOPLEFT", 8 + (index - 1) * 163, -TAB_TOP)
-
-    btn:SetScript("OnClick", function()
-        currentTab = tabInfo.key
-        MarkTab(index)
-
-        if tabInfo.key == "dungeons" then
-            ShowDungeonPanel()
-        elseif tabInfo.key == "leaderboard" then
-            ShowLeaderboardPanel()
-        elseif tabInfo.key == "myruns" then
-            AIO.Msg():Add("DungeonChallenge", "RequestMyRuns"):Send()
-        elseif tabInfo.key == "records" then
-            ShowRecordsPanel()
-        end
+for i, tab in ipairs(TABS) do
+    local b = FLUI.Button(Detail, tab.label, 75, 20, "DCTab_" .. tab.key, { small = true })
+    b:SetPoint("TOPLEFT", 8 + (i - 1) * 78, -120)
+    b:SetScript("OnClick", function()
+        ClickSound()
+        currentTab = tab.key
+        RefreshPage()
     end)
-
-    return btn
+    tabButtons[tab.key] = b
 end
 
-for i, t in ipairs(TAB_NAMES) do
-    tabButtons[i] = CreateTabButton(MainFrame, i, t)
-end
+local detailHint = NewText(Detail, "GameFontDisable", PAD, 160, INNER_W)
 
--- ============================================================================
--- Content Area (scrollable, no XML template — works reliably with AIO)
--- ============================================================================
+-- Challenge tab: level, affixes, bosses, reward, start ------------------------
 
-local ContentFrame = FLUI.Panel(MainFrame)
-ContentFrame:SetPoint("TOPLEFT", 8, -(TAB_TOP + 34))
-ContentFrame:SetPoint("BOTTOMRIGHT", -8, 28) -- the strip below keeps the size grip
+local ChallengePage = CreateFrame("Frame", nil, Detail)
+ChallengePage:SetAllPoints()
 
--- Manual ScrollFrame (no UIPanelScrollFrameTemplate — avoids AIO/template issues)
-local ScrollFrame = CreateFrame("ScrollFrame", nil, ContentFrame)
-ScrollFrame:SetPoint("TOPLEFT", 4, -4)
-ScrollFrame:SetPoint("BOTTOMRIGHT", -4, 4)
+NewText(ChallengePage, "GameFontNormal", PAD, 150):SetText("Level")
+local levelText = NewText(ChallengePage, "GameFontNormalHuge", PAD, 166)
+local bestText = NewText(ChallengePage, "GameFontDisableSmall", 90, 151, INNER_W - 78, "RIGHT")
 
-local SCROLL_CONTENT_WIDTH = 636
+local slider = CreateFrame("Slider", "DCLevelSlider", ChallengePage, "OptionsSliderTemplate")
+slider:SetPoint("TOPLEFT", 92, -170)
+slider:SetSize(146, 16)
+slider:SetMinMaxValues(1, 100)
+slider:SetValueStep(1)
+slider:EnableMouseWheel(true)
+DCLevelSliderLow:SetText("")
+DCLevelSliderHigh:SetText("")
+DCLevelSliderText:SetText("")
 
-local ScrollChild = CreateFrame("Frame", nil)
-ScrollChild:SetWidth(SCROLL_CONTENT_WIDTH)
-ScrollChild:SetHeight(1)
-ScrollFrame:SetScrollChild(ScrollChild)
+local enemyText = NewText(ChallengePage, "GameFontHighlight", PAD, 203, INNER_W)
 
--- Mouse wheel scrolling
-ScrollFrame:EnableMouseWheel(true)
-ScrollFrame:SetScript("OnMouseWheel", function(self, delta)
-    local current = self:GetVerticalScroll()
-    local maxScroll = max(0, ScrollChild:GetHeight() - self:GetHeight())
-    local newScroll = current - (delta * 40)
-    if newScroll < 0 then newScroll = 0 end
-    if newScroll > maxScroll then newScroll = maxScroll end
-    self:SetVerticalScroll(newScroll)
-end)
+NewText(ChallengePage, "GameFontNormal", PAD, 224):SetText("Affixes")
+local affixText = NewText(ChallengePage, "GameFontDisableSmall", 80, 226, INNER_W - 68, "RIGHT")
+local AFFIX_SIZE, AFFIX_STEP = 22, 25
+local affixIcons = {}
 
--- ============================================================================
--- Dynamic Content Builder
--- We keep the same ScrollChild and just hide old elements on clear.
--- Hidden FontStrings/Textures stay attached but invisible (no SetParent needed).
--- ============================================================================
-
-local contentElements = {}
-
-local function ClearContent()
-    for _, elem in ipairs(contentElements) do
-        elem:Hide()
-        elem:ClearAllPoints()
-    end
-    contentElements = {}
-    ScrollChild:SetHeight(1)
-    ScrollFrame:SetVerticalScroll(0)
-end
-
-local function AddLabel(yOffset, text, fontTemplate, r, g, b)
-    fontTemplate = fontTemplate or "GameFontNormal"
-    local label = ScrollChild:CreateFontString(nil, "OVERLAY", fontTemplate)
-    label:SetPoint("TOPLEFT", 8, yOffset)
-    label:SetWidth(SCROLL_CONTENT_WIDTH - 16)
-    label:SetJustifyH("LEFT")
-    label:SetText(text)
-    if r and g and b then
-        label:SetTextColor(r, g, b)
-    end
-    label:Show()
-    table.insert(contentElements, label)
-    return label
-end
-
-local function AddButton(yOffset, width, height, text, onClick)
-    local btn = FLUI.Button(ScrollChild, text, width, height)
-    btn:SetPoint("TOPLEFT", 8, yOffset)
-    btn:SetScript("OnClick", onClick)
-    btn:Show()
-    table.insert(contentElements, btn)
-    return btn
-end
-
-local function AddDivider(yOffset)
-    local div = FLUI.Line(ScrollChild)
-    div:SetPoint("TOPLEFT", 4, yOffset)
-    div:SetWidth(SCROLL_CONTENT_WIDTH - 8)
-    div:SetHeight(1)
-    div:Show()
-    table.insert(contentElements, div)
-    return div
-end
-
--- ============================================================================
--- Panel: Dungeon Selection (simple clickable text list)
--- ============================================================================
-
-local function AddClickableText(yOffset, text, onClick)
-    local btn = CreateFrame("Button", nil, ScrollChild)
-    btn:SetSize(SCROLL_CONTENT_WIDTH - 16, 20)
-    btn:SetPoint("TOPLEFT", 8, yOffset)
-
-    local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    label:SetPoint("LEFT", 0, 0)
-    label:SetText(text)
-    label:SetJustifyH("LEFT")
-    btn.label = label
-
-    FLUI.Hover(btn)
-
-    btn:SetScript("OnClick", onClick)
-    btn:SetScript("OnEnter", function(self)
-        self.label:SetTextColor(1.0, 0.82, 0.0)
-    end)
-    btn:SetScript("OnLeave", function(self)
-        self.label:SetTextColor(1.0, 1.0, 1.0)
-    end)
-    btn:Show()
-    table.insert(contentElements, btn)
-    return btn
-end
-
-function ShowDungeonPanel()
-    ClearContent()
-    selectedDungeon = nil
-    selectedDifficulty = nil
-
-    DEFAULT_CHAT_FRAME:AddMessage(string.format(
-        "|cff00ff00[DC Debug]|r ShowDungeonPanel called, dungeonData count: %d",
-        dungeonData and #dungeonData or -1))
-
-    -- Title
-    local title = ScrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 8, -8)
-    title:SetText("|cffFFD700Select a Dungeon:|r")
-    title:Show()
-    table.insert(contentElements, title)
-
-    if not dungeonData or #dungeonData == 0 then
-        local y = -32
-        AddLabel(y, "|cffff0000No dungeons available.|r")
-        y = y - 18
-        AddLabel(y, "|cffaaaaaaWaiting for server data... Try /reload|r")
-        ScrollChild:SetHeight(math.abs(y) + 30)
-        return
-    end
-
-    -- Tile grid layout — calculate columns/rows to fit the content area
-    local count = #dungeonData
-    local CONTENT_W = SCROLL_CONTENT_WIDTH - 16  -- usable width (padding)
-    local CONTENT_H = ContentFrame:GetHeight() - 50  -- subtract title + padding
-    local TILE_PAD = 6
-
-    -- Determine grid dimensions: try 3 columns first, then 4, then 2
-    local cols = 3
-    if count <= 4 then
-        cols = 2
-    elseif count > 12 then
-        cols = 4
-    end
-    local rows = math.ceil(count / cols)
-
-    local tileW = math.floor((CONTENT_W - (cols - 1) * TILE_PAD) / cols)
-    local tileH = math.floor((CONTENT_H - (rows - 1) * TILE_PAD) / rows)
-    -- Clamp tile height
-    if tileH > 90 then tileH = 90 end
-    if tileH < 40 then tileH = 40 end
-
-    local startY = -34
-    local startX = 8
-
-    for i, d in ipairs(dungeonData) do
-        local col = (i - 1) % cols
-        local row = math.floor((i - 1) / cols)
-
-        local x = startX + col * (tileW + TILE_PAD)
-        local y = startY - row * (tileH + TILE_PAD)
-
-        local tile = CreateFrame("Button", nil, ScrollChild)
-        tile:SetSize(tileW, tileH)
-        tile:SetPoint("TOPLEFT", x, y)
-
-        -- Background, border and highlight
-        FLUI.Skin(tile, "panel")
-        FLUI.Hover(tile)
-
-        -- Dungeon name
-        local nameText = tile:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        nameText:SetPoint("TOP", 0, -8)
-        nameText:SetWidth(tileW - 10)
-        nameText:SetText("|cffffffff" .. (d.name or "Unknown") .. "|r")
-
-        -- Info line
-        local infoText = tile:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        infoText:SetPoint("BOTTOM", 0, 8)
-        infoText:SetText(string.format("|cffaaaaaa%d bosses | %d min|r",
-            d.bossCount or 0, d.timerMinutes or 30))
-
-        tile:SetScript("OnClick", function()
-            selectedDungeon = i
-            ShowDifficultyPanel()
-        end)
-        tile:SetScript("OnEnter", function(self)
-            self:SetBackdropBorderColor(FLUI.Color("accent"))
-        end)
-        tile:SetScript("OnLeave", function(self)
-            FLUI.Restyle(self)
-        end)
-
-        tile:Show()
-        table.insert(contentElements, tile)
-    end
-
-    local totalRows = math.ceil(count / cols)
-    ScrollChild:SetHeight(math.abs(startY) + totalRows * (tileH + TILE_PAD) + 10)
-end
-
--- ============================================================================
--- Panel: Difficulty Selection
--- ============================================================================
-
-function ShowDifficultyPanel()
-    ClearContent()
-
-    local d = dungeonData[selectedDungeon]
-    if not d then
-        ShowDungeonPanel()
-        return
-    end
-
-    local maxDiff = config.maxDifficulty or 20
-    if not selectedDifficulty then
-        selectedDifficulty = 1
-    end
-
-    local y = -8
-    AddLabel(y, string.format("|cffFFD700%s|r - Select Difficulty:", d.name),
-        "GameFontNormalLarge")
-    y = y - 22
-
-    AddLabel(y, string.format(
-        "|cffaaaaaa Bosses: %d  |  Timer: %d min|r",
-        d.bossCount or 0, d.timerMinutes or 30), "GameFontHighlightSmall")
-    y = y - 20
-
-    AddClickableText(y, "|cff888888<< Back to Dungeons|r", function()
-        ShowDungeonPanel()
-    end)
-    y = y - 30
-
-    AddDivider(y)
-    y = y - 16
-
-    -- Difficulty Slider
-    local slider = CreateFrame("Slider", "DCDifficultySlider", ScrollChild, "OptionsSliderTemplate")
-    slider:SetWidth(SCROLL_CONTENT_WIDTH - 60)
-    slider:SetHeight(17)
-    slider:SetPoint("TOPLEFT", 30, y)
-    slider:SetMinMaxValues(1, maxDiff)
-    slider:SetValueStep(1)
-    slider:SetValue(selectedDifficulty)
-    getglobal("DCDifficultySliderLow"):SetText("|cff00ff001|r")
-    getglobal("DCDifficultySliderHigh"):SetText(string.format("|cffff0000%d|r", maxDiff))
-    getglobal("DCDifficultySliderText"):SetText("")
-    slider:Show()
-    table.insert(contentElements, slider)
-    y = y - 36
-
-    -- "Run Level: X" label with clickable number
-    local levelLabel = ScrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    levelLabel:SetPoint("TOPLEFT", 30, y)
-    levelLabel:SetText("Run Level: ")
-    levelLabel:Show()
-    table.insert(contentElements, levelLabel)
-
-    -- Clickable level number
-    local levelBtn = CreateFrame("Button", nil, ScrollChild)
-    levelBtn:SetSize(60, 22)
-    levelBtn:SetPoint("LEFT", levelLabel, "RIGHT", 2, 0)
-
-    local levelBtnText = levelBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    levelBtnText:SetPoint("LEFT", 0, 0)
-    levelBtnText:SetJustifyH("LEFT")
-    local r, g, b = DifficultyColor(selectedDifficulty)
-    levelBtnText:SetTextColor(r, g, b)
-    levelBtnText:SetText(tostring(selectedDifficulty))
-    levelBtn.text = levelBtnText
-
-    local levelBtnUnderline = levelBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    levelBtnUnderline:SetPoint("TOPLEFT", levelBtnText, "BOTTOMLEFT", 0, 2)
-    levelBtnUnderline:SetText("|cff888888(click to edit)|r")
-
-    levelBtn:Show()
-    table.insert(contentElements, levelBtn)
-
-    -- EditBox (hidden by default, shown on click)
-    local editBox = CreateFrame("EditBox", nil, ScrollChild)
-    editBox:SetSize(50, 22)
-    editBox:SetPoint("LEFT", levelLabel, "RIGHT", 2, 0)
-    editBox:SetFontObject(GameFontNormalLarge)
-    editBox:SetAutoFocus(false)
-    editBox:SetNumeric(true)
-    editBox:SetMaxLetters(3)
-    editBox:SetBackdrop({
-        bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-        edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-        tile = true, tileSize = 8, edgeSize = 8,
-        insets = { left = 2, right = 2, top = 2, bottom = 2 }
-    })
-    editBox:SetBackdropColor(0.1, 0.1, 0.2, 0.9)
-    editBox:SetBackdropBorderColor(0.6, 0.6, 0.9, 0.8)
-    editBox:Hide()
-    table.insert(contentElements, editBox)
-
-    -- Click level number → show edit box
-    levelBtn:SetScript("OnClick", function()
-        levelBtn:Hide()
-        editBox:SetText(tostring(selectedDifficulty))
-        editBox:Show()
-        editBox:SetFocus()
-        editBox:HighlightText()
-    end)
-
-    -- Function to apply the edit box value
-    local function ApplyEditValue()
-        local val = tonumber(editBox:GetText())
-        if val then
-            val = math.max(1, math.min(maxDiff, val))
-            selectedDifficulty = val
-            slider:SetValue(val)
-        end
-        editBox:Hide()
-        levelBtn:Show()
-        local cr, cg, cb = DifficultyColor(selectedDifficulty)
-        levelBtnText:SetTextColor(cr, cg, cb)
-        levelBtnText:SetText(tostring(selectedDifficulty))
-        -- Refresh the stats/affixes below
-        UpdateDifficultyDetails()
-    end
-
-    editBox:SetScript("OnEnterPressed", ApplyEditValue)
-    editBox:SetScript("OnEscapePressed", function()
-        editBox:Hide()
-        levelBtn:Show()
-    end)
-
-    y = y - 32
-    AddDivider(y)
-    y = y - 14
-
-    -- Stats & Affixes info area (updated dynamically)
-    local statsLabel = ScrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    statsLabel:SetPoint("TOPLEFT", 8, y)
-    statsLabel:SetWidth(SCROLL_CONTENT_WIDTH - 16)
-    statsLabel:SetJustifyH("LEFT")
-    statsLabel:Show()
-    table.insert(contentElements, statsLabel)
-    y = y - 18
-
-    local affixLabel = ScrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    affixLabel:SetPoint("TOPLEFT", 8, y)
-    affixLabel:SetWidth(SCROLL_CONTENT_WIDTH - 16)
-    affixLabel:SetJustifyH("LEFT")
-    affixLabel:Show()
-    table.insert(contentElements, affixLabel)
-    y = y - 24
-
-    local affixDetailLabel = ScrollChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    affixDetailLabel:SetPoint("TOPLEFT", 16, y)
-    affixDetailLabel:SetWidth(SCROLL_CONTENT_WIDTH - 32)
-    affixDetailLabel:SetJustifyH("LEFT")
-    affixDetailLabel:Show()
-    table.insert(contentElements, affixDetailLabel)
-    y = y - 40
-
-    -- Confirm button — anchored to bottom of ContentFrame so it never overlaps text
-    local confirmBtn = FLUI.Button(ContentFrame, "|cff00ff00Continue >>|r", 220, 30)
-    confirmBtn:SetPoint("BOTTOM", ContentFrame, "BOTTOM", 0, 10)
-    confirmBtn:SetScript("OnClick", function()
-        ShowConfirmPanel()
-    end)
-    confirmBtn:Show()
-    table.insert(contentElements, confirmBtn)
-
-    ScrollChild:SetHeight(math.abs(y) + 10)
-
-    -- Update function for stats/affixes display
-    function UpdateDifficultyDetails()
-        local diff = selectedDifficulty
-        local hpMult = GetHPMult(diff)
-        local dmgMult = GetDMGMult(diff)
-        local affixes = GetAffixesForDifficulty(diff)
-        local colorHex = DifficultyColorHex(diff)
-
-        statsLabel:SetText(string.format(
-            "%sLevel %d|r  —  |cffaaaaaaHP: x%.1f  |  DMG: x%.1f  |  Affixes: %d|r",
-            colorHex, diff, hpMult, dmgMult, #affixes))
-
-        if #affixes > 0 then
-            local affixNames = {}
-            for _, a in ipairs(affixes) do
-                table.insert(affixNames, AffixSpellLink(a))
-            end
-            affixLabel:SetText("|cffFFD700Active Affixes:|r  " .. table.concat(affixNames, ", "))
-            local details = {}
-            for _, a in ipairs(affixes) do
-                table.insert(details, string.format("  %s — %s", AffixSpellLink(a), a.desc or ""))
-            end
-            affixDetailLabel:SetText(table.concat(details, "\n"))
+local function AffixIcon(index)
+    local b = CreateFrame("Frame", nil, ChallengePage)
+    b:SetSize(AFFIX_SIZE, AFFIX_SIZE)
+    b:SetPoint("TOPLEFT", PAD + (index - 1) * AFFIX_STEP, -241)
+    b:EnableMouse(true)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    Tooltip(b, function(self)
+        local a = self.affix
+        GameTooltip:AddLine(a.name, 1, 0.82, 0)
+        GameTooltip:AddLine(a.desc, 1, 1, 1, true)
+        GameTooltip:AddLine(a.area and "Acts on the whole dungeon."
+            or string.format("About %d %% of the enemies carry the affixes.", config.affixPercent), 0.6, 0.6, 0.6, true)
+        if a.weekly then GameTooltip:AddLine("This week only.", 0.6, 0.75, 1) end
+        if self.active then
+            GameTooltip:AddLine("Active at this level.", 0.25, 1, 0.25)
         else
-            affixLabel:SetText("|cff00ff00No affixes at this level.|r")
-            affixDetailLabel:SetText("")
+            GameTooltip:AddLine("From level " .. a.minLevel .. ".", 1, 0.6, 0.3)
         end
-    end
-
-    -- Slider change handler
-    slider:SetScript("OnValueChanged", function(self, value)
-        value = math.floor(value + 0.5)
-        selectedDifficulty = value
-        local cr, cg, cb = DifficultyColor(value)
-        levelBtnText:SetTextColor(cr, cg, cb)
-        levelBtnText:SetText(tostring(value))
-        UpdateDifficultyDetails()
     end)
-
-    -- Initial display
-    UpdateDifficultyDetails()
+    return b
 end
 
--- ============================================================================
--- Panel: Confirm Challenge
--- ============================================================================
+local function PageLine(y)
+    local line = FLUI.Line(ChallengePage)
+    line:SetPoint("TOPLEFT", PAD, -y)
+    line:SetSize(INNER_W, 1)
+    return line
+end
 
-function ShowConfirmPanel()
-    ClearContent()
+PageLine(270)
+NewText(ChallengePage, "GameFontNormal", PAD, 277):SetText("Bosses")
+local endBossText = NewText(ChallengePage, "GameFontDisableSmall", 80, 279, INNER_W - 68, "RIGHT")
+local BOSS_TOP, BOSS_STEP = 294, 14
+local bossTexts = {}
+local afterBosses = PageLine(368)
+local rewardText = NewText(ChallengePage, "GameFontHighlightSmall", PAD, 375, INNER_W)
+local ruleText = NewText(ChallengePage, "GameFontDisableSmall", PAD, 389, INNER_W)
+local heroicText = NewText(ChallengePage, "GameFontHighlightSmall", PAD, 404)
+heroicText:SetWidth(INNER_W)
+heroicText:SetTextColor(1, 0.6, 0.3)
+heroicText:SetText("Runs in its heroic version: level 1 is as hard as that, made for groups around Paragon 100.")
 
-    local d = dungeonData[selectedDungeon]
-    if not d or not selectedDifficulty then
-        ShowDungeonPanel()
+local groupText = NewText(ChallengePage, "GameFontDisableSmall", PAD, 440, 70)
+local startButton = FLUI.Button(ChallengePage, "Start", 190, 26, "DCStartButton")
+startButton:SetPoint("TOPLEFT", 84, -430)
+
+local function LevelOf(dungeon)
+    local level = chosenLevel[dungeon.id] or (BestInTime(dungeon.id) + 1)
+    return math.max(1, math.min(config.maxLevel, level))
+end
+
+local function GroupSize()
+    if GetNumRaidMembers() > 0 then return GetNumRaidMembers() end
+    return GetNumPartyMembers() + 1
+end
+
+-- Why the start button is off, or nil. The server decides again on a click.
+local function StartObstacle()
+    if waitUntil.start then return "" end
+    if GroupSize() > 5 then return "A challenge is for up to 5 players." end
+    if GroupSize() > 1 and not UnitIsPartyLeader("player") then
+        return "Only the group leader can start a challenge."
+    end
+end
+
+local function RefreshStart()
+    if not selected then return end
+    local obstacle = StartObstacle()
+    startButton:SetText(waitUntil.start and "Starting ..." or "Start level " .. LevelOf(selected))
+    if obstacle then startButton:Disable() else startButton:Enable() end
+    groupText:SetText(string.format("Group %d of 5", GroupSize()))
+    if obstacle and obstacle ~= "" then
+        SetStatus(obstacle, true)
+        startButton.obstacle = true
+    elseif startButton.obstacle then
+        SetStatus()
+        startButton.obstacle = nil
+    end
+end
+
+local function RefreshLevel()
+    if not selected then return end
+    local level = LevelOf(selected)
+    levelText:SetText(DifficultyColorHex(level) .. level .. "|r")
+    if slider:GetValue() ~= level then slider:SetValue(level) end
+
+    enemyText:SetText(string.format("Enemies: |cffffd100+%g %%|r health, |cffffd100+%g %%|r damage",
+        config.health * level, config.damage * level))
+
+    local active, nextLevel = 0
+    for i, a in ipairs(affixes) do
+        affixIcons[i] = affixIcons[i] or AffixIcon(i)
+        local b = affixIcons[i]
+        b.affix = a
+        b.active = level >= a.minLevel
+        b.icon:SetTexture(select(3, GetSpellInfo(a.spellId)) or UNKNOWN_ICON)
+        b.icon:SetDesaturated(not b.active)
+        b.icon:SetAlpha(b.active and 1 or 0.4)
+        if b.active then active = active + 1 elseif not nextLevel then nextLevel = a.minLevel end
+        b:Show()
+    end
+    for i = #affixes + 1, #affixIcons do affixIcons[i]:Hide() end
+    affixText:SetText(string.format("%d active%s", active, nextLevel and ", more at level " .. nextLevel or ""))
+
+    local parts = { string.format("%d gold", config.gold * level * 2 / 10000) }
+    for _, r in ipairs(config.rewards) do
+        if level >= r[1] and level <= r[2] then table.insert(parts, string.format("%dx %s", r[3] * 2, r[4])) end
+    end
+    if config.paragonXP > 0 then table.insert(parts, string.format("%d Paragon XP", config.paragonXP * level * 2)) end
+    rewardText:SetText("In time: " .. table.concat(parts, ", "))
+    RefreshStart()
+end
+
+local function SetLevel(level)
+    if not selected then return end
+    level = math.max(1, math.min(config.maxLevel, math.floor(level + 0.5)))
+    if level == LevelOf(selected) then return end
+    chosenLevel[selected.id] = level
+    RefreshLevel()
+end
+
+slider:SetScript("OnValueChanged", function(self, value) SetLevel(value) end)
+slider:SetScript("OnMouseWheel", function(self, delta)
+    if selected then SetLevel(LevelOf(selected) + delta) end
+end)
+
+local function LevelButton(text, x, width, name, change, hint)
+    local b = FLUI.Button(ChallengePage, text, width, 20, name, { small = true })
+    b:SetPoint("TOPLEFT", x, -168)
+    b:SetScript("OnClick", function()
+        if not selected then return end
+        ClickSound()
+        SetLevel(change(LevelOf(selected), IsShiftKeyDown() and 10 or 1))
+    end)
+    Tooltip(b, function() GameTooltip:AddLine(hint, 1, 1, 1) end)
+end
+LevelButton("-", 64, 24, "DCLevelDown", function(level, step) return level - step end, "Shift-click: 10 levels")
+LevelButton("+", 242, 24, "DCLevelUp", function(level, step) return level + step end, "Shift-click: 10 levels")
+LevelButton("max", 270, 40, "DCLevelMax", function() return config.maxLevel end, "The highest level")
+
+startButton:SetScript("OnClick", function()
+    if not selected or StartObstacle() then return end
+    PlaySound("igMainMenuOption")
+    waitUntil.start = GetTime() + ANSWER_TIMEOUT
+    SetStatus("Asking the server ...")
+    RefreshStart()
+    Ask("StartChallenge", selected.id, LevelOf(selected))
+end)
+
+local function RefreshChallenge()
+    local d = selected
+    local own, all, server = BestInTime(d.id), BestAtAll(d.id), serverBest[d.id]
+    local mine = own > 0 and "your best " .. own or all > 0 and "your best " .. all .. " (too late)" or "not beaten yet"
+    bestText:SetText(mine .. (server and "  \194\183  server best " .. server or ""))
+
+    slider:SetMinMaxValues(1, config.maxLevel)
+
+    local n = 0
+    for i, name in ipairs(d.bosses) do
+        local fs = bossTexts[i]
+        if not fs then
+            fs = NewText(ChallengePage, "GameFontHighlightSmall", PAD + ((i - 1) % 2) * 153,
+                BOSS_TOP + math.floor((i - 1) / 2) * BOSS_STEP, 149)
+            bossTexts[i] = fs
+        end
+        fs:SetText(i == d.endBoss and "|cffffd100" .. name .. "|r" or name)
+        fs:Show()
+        n = i
+    end
+    for i = n + 1, #bossTexts do bossTexts[i]:Hide() end
+    endBossText:SetText(n == 0 and BossCount(d.bossCount) or "in any order")
+
+    -- the lines below follow the length of the list
+    local y = BOSS_TOP + math.max(1, math.ceil(n / 2)) * BOSS_STEP + 5
+    afterBosses:SetPoint("TOPLEFT", PAD, -y)
+    rewardText:SetPoint("TOPLEFT", PAD, -(y + 7))
+    ruleText:SetPoint("TOPLEFT", PAD, -(y + 21))
+    heroicText:SetPoint("TOPLEFT", PAD, -(y + 36))
+    ruleText:SetText(string.format("After the time limit half of it. Every death costs %d seconds.", config.deathPenalty))
+    if d.heroicVersion then heroicText:Show() else heroicText:Hide() end
+    RefreshLevel()
+end
+
+-- Leaderboard, My runs, Records: one table ------------------------------------
+
+local TablePage = CreateFrame("Frame", nil, Detail)
+TablePage:SetAllPoints()
+TablePage:Hide()
+
+local TABLE_TOP, TABLE_STEP, TABLE_ROWS, TABLE_COLUMNS = 150, 14, 20, 5
+local tableHeads, tableCells = {}, {}
+for c = 1, TABLE_COLUMNS do tableHeads[c] = NewText(TablePage, "GameFontNormalSmall", PAD, TABLE_TOP) end
+for r = 1, TABLE_ROWS do
+    tableCells[r] = {}
+    for c = 1, TABLE_COLUMNS do
+        tableCells[r][c] = NewText(TablePage, "GameFontHighlightSmall", PAD, TABLE_TOP + 4 + r * TABLE_STEP)
+    end
+end
+local tableLine = FLUI.Line(TablePage)
+tableLine:SetPoint("TOPLEFT", PAD, -(TABLE_TOP + 14))
+tableLine:SetSize(INNER_W, 1)
+
+local GREEN, LATE, GREY = "|cff40ff40", "|cffff7359", "|cff999999"
+
+local function TimeCell(dungeon, seconds)
+    if seconds == 0 then return GREY .. "not finished|r" end
+    return (seconds < dungeon.timer * 60 and GREEN or LATE) .. FormatTime(seconds) .. "|r"
+end
+
+local function LevelCell(level)
+    return DifficultyColorHex(level) .. level .. "|r"
+end
+
+-- head, width, justification of each column; cells(dungeon, row, index) = one line.
+local TABLES = {
+    leaderboard = {
+        request = "RequestLeaderboard",
+        empty = "Nobody has finished this dungeon as a challenge yet.",
+        columns = { { "", 20 }, { "Level", 40 }, { "Time", 60 }, { "Deaths", 50 }, { "Leader", 124 } },
+        cells = function(d, row, i)
+            local own = row[4] == UnitName("player")
+            return GREY .. i .. "|r", LevelCell(row[1]), TimeCell(d, row[2]), row[3],
+                own and "|cffffd100" .. row[4] .. "|r" or row[4]
+        end,
+    },
+    myruns = {
+        request = "RequestMyRuns",
+        empty = "You have not run this dungeon yet.",
+        columns = { { "Level", 44 }, { "Time", 86 }, { "Deaths", 60 }, { "Date", 104 } },
+        cells = function(d, row)
+            return LevelCell(row[1]), TimeCell(d, row[2]), row[3], row[5]
+        end,
+    },
+    records = {
+        request = "RequestSnapshots",
+        empty = "No boss has fallen here in a challenge yet.",
+        columns = { { "Boss", 116 }, { "Level", 32 }, { "Killed at", 48 }, { "Fight", 32 }, { "By", 66 } },
+        cells = function(d, row)
+            local name = d.bosses[row[1]]
+            return name and name ~= "" and name or row[2], LevelCell(row[3]), FormatTime(row[4]),
+                row[5] > 0 and FormatTime(row[5]) or "", row[6]
+        end,
+    },
+}
+
+-- entries nil: still waiting.
+local function ShowTable(kind, entries)
+    local def = TABLES[kind]
+    local x = PAD
+    for c = 1, TABLE_COLUMNS do
+        local column = def.columns[c]
+        tableHeads[c]:SetText(entries and #entries > 0 and column and column[1] or "")
+        for r = 0, TABLE_ROWS do
+            local fs = r == 0 and tableHeads[c] or tableCells[r][c]
+            fs:SetPoint("TOPLEFT", x, -(TABLE_TOP + (r > 0 and 4 + r * TABLE_STEP or 0)))
+            fs:SetWidth(column and column[2] or 1)
+            fs:SetWordWrap(false)
+        end
+        x = x + (column and column[2] + 2 or 0)
+    end
+    for r = 1, TABLE_ROWS do
+        local row = entries and entries[r]
+        local cells = row and { def.cells(selected, row, r) } or {}
+        for c = 1, TABLE_COLUMNS do tableCells[r][c]:SetText(cells[c] or "") end
+    end
+    if entries and #entries > 0 then tableLine:Show() else tableLine:Hide() end
+    detailHint:SetText(not entries and "Loading ..." or #entries == 0 and def.empty or "")
+end
+
+-- An answer counts only for the page that is still open.
+local function ReceiveTable(kind, dungeonId, entries)
+    if currentTab ~= kind or not selected or selected.id ~= dungeonId then return end
+    waitUntil.page = nil
+    ShowTable(kind, entries or {})
+end
+
+RefreshPage = function()
+    for key, b in pairs(tabButtons) do b:SetSelected(key == currentTab) end
+    ChallengePage:Hide()
+    TablePage:Hide()
+    detailHint:SetText("")
+    waitUntil.page = nil
+    if not selected then
+        detailHint:SetText(listState == "ready" and "Choose a dungeon on the left." or "")
         return
     end
-
-    local diff = selectedDifficulty
-    local hpMult = GetHPMult(diff)
-    local dmgMult = GetDMGMult(diff)
-    local affixes = GetAffixesForDifficulty(diff)
-
-    local y = -8
-
-    AddLabel(y, "|cffFFD700Confirm Challenge|r", "GameFontNormalLarge")
-
-    -- Navigation links — top-right, on same line as title
-    local changeDiffBtn = CreateFrame("Button", nil, ScrollChild)
-    changeDiffBtn:SetSize(130, 18)
-    changeDiffBtn:SetPoint("TOPRIGHT", ScrollChild, "TOPRIGHT", -140, y)
-    local changeDiffLabel = changeDiffBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    changeDiffLabel:SetPoint("RIGHT", 0, 0)
-    changeDiffLabel:SetText("|cff888888Change Difficulty|r")
-    changeDiffBtn:SetScript("OnClick", function() ShowDifficultyPanel() end)
-    changeDiffBtn:SetScript("OnEnter", function() changeDiffLabel:SetTextColor(1.0, 0.82, 0.0) end)
-    changeDiffBtn:SetScript("OnLeave", function() changeDiffLabel:SetTextColor(0.53, 0.53, 0.53) end)
-    changeDiffBtn:Show()
-    table.insert(contentElements, changeDiffBtn)
-
-    local changeDungBtn = CreateFrame("Button", nil, ScrollChild)
-    changeDungBtn:SetSize(130, 18)
-    changeDungBtn:SetPoint("TOPRIGHT", ScrollChild, "TOPRIGHT", -8, y)
-    local changeDungLabel = changeDungBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    changeDungLabel:SetPoint("RIGHT", 0, 0)
-    changeDungLabel:SetText("|cff888888Change Dungeon|r")
-    changeDungBtn:SetScript("OnClick", function() ShowDungeonPanel() end)
-    changeDungBtn:SetScript("OnEnter", function() changeDungLabel:SetTextColor(1.0, 0.82, 0.0) end)
-    changeDungBtn:SetScript("OnLeave", function() changeDungLabel:SetTextColor(0.53, 0.53, 0.53) end)
-    changeDungBtn:Show()
-    table.insert(contentElements, changeDungBtn)
-
-    y = y - 30
-    AddDivider(y)
-    y = y - 14
-
-    AddLabel(y, string.format("Dungeon: |cffff8000%s|r", d.name))
-    y = y - 18
-    AddLabel(y, string.format("Level: %s%d|r", DifficultyColorHex(diff), diff))
-    y = y - 18
-    AddLabel(y, string.format("Bosses: |cffffff00%d|r", d.bossCount or 0))
-    y = y - 18
-    AddLabel(y, string.format("Timer: |cffffff00%d minutes|r", d.timerMinutes or 30))
-    y = y - 22
-    AddDivider(y)
-    y = y - 14
-
-    AddLabel(y, "|cffFFD700Scaling:|r")
-    y = y - 18
-    AddLabel(y, string.format("  HP Multiplier: |cffff0000x%.2f|r", hpMult))
-    y = y - 16
-    AddLabel(y, string.format("  DMG Multiplier: |cffff0000x%.2f|r", dmgMult))
-    y = y - 16
-    AddLabel(y, string.format("  Death Penalty: |cffff0000+%ds per death|r",
-        config.deathPenaltySeconds or 15))
-    y = y - 22
-    AddDivider(y)
-    y = y - 14
-
-    AddLabel(y, string.format("|cffFFD700Active Affixes (%d):|r", #affixes))
-    y = y - 18
-
-    if #affixes == 0 then
-        AddLabel(y, "  |cff00ff00None at this level.|r")
-        y = y - 16
+    if currentTab == "challenge" then
+        RefreshChallenge()
+        ChallengePage:Show()
     else
-        for _, a in ipairs(affixes) do
-            AddLabel(y, string.format("  %s - |cffaaaaaa%s|r",
-                AffixSpellLink(a), a.desc or ""))
-            y = y - 16
-        end
+        ShowTable(currentTab, nil)
+        TablePage:Show()
+        waitUntil.page = GetTime() + ANSWER_TIMEOUT
+        Ask(TABLES[currentTab].request, selected.id)
     end
-
-    y = y - 10
-    AddLabel(y, string.format(
-        "|cffaaaaaa~%d%% of dungeon mobs will receive ALL available affixes!|r",
-        config.affixPercentage or 10))
-    y = y - 24
-    AddDivider(y)
-    y = y - 14
-
-    -- Start button
-    local startBtn = FLUI.Button(ScrollChild, "|cff00ff00START CHALLENGE!|r", 200, 30)
-    startBtn:SetPoint("TOP", ScrollChild, "TOP", 0, y)
-    startBtn:SetScript("OnClick", function()
-        AIO.Msg()
-            :Add("DungeonChallenge", "StartChallenge", d.mapId, diff)
-            :Send()
-        MainFrame:Hide()
-    end)
-    startBtn:Show()
-    table.insert(contentElements, startBtn)
-    y = y - 36
-
-    ScrollChild:SetHeight(math.abs(y) + 10)
 end
 
--- ============================================================================
--- Panel: Leaderboard
--- ============================================================================
-
-function ShowLeaderboardPanel()
-    ClearContent()
-
-    local y = -8
-    AddLabel(y, "|cffFFD700Leaderboard - Select Dungeon:|r", "GameFontNormalLarge")
-    y = y - 28
-
-    if not dungeonData or #dungeonData == 0 then
-        AddLabel(y, "|cffaaaaaaNo dungeons loaded.|r")
-        ScrollChild:SetHeight(math.abs(y) + 30)
-        return
+RefreshDetail = function()
+    local d = selected
+    for _, b in pairs(tabButtons) do
+        if d then b:Show() else b:Hide() end
     end
-
-    for i, d in ipairs(dungeonData) do
-        AddClickableText(y, "|cffffffff" .. (d.name or "Unknown") .. "|r", function()
-            AIO.Msg()
-                :Add("DungeonChallenge", "RequestLeaderboard", d.mapId)
-                :Send()
-        end)
-        y = y - 24
-    end
-
-    ScrollChild:SetHeight(math.abs(y) + 10)
-end
-
-function ShowLeaderboardData(mapId, entries)
-    ClearContent()
-
-    local dungeonName = "Unknown"
-    for _, d in ipairs(dungeonData) do
-        if d.mapId == mapId then
-            dungeonName = d.name
-            break
-        end
-    end
-
-    local y = -8
-    AddLabel(y, string.format("|cffFFD700Leaderboard: %s|r", dungeonName),
-        "GameFontNormalLarge")
-    y = y - 22
-
-    AddClickableText(y, "|cff888888<< Back|r", function()
-        ShowLeaderboardPanel()
-    end)
-    y = y - 30
-    AddDivider(y)
-    y = y - 10
-
-    if not entries or #entries == 0 then
-        AddLabel(y, "|cffaaaaaaNo entries yet.|r")
-        y = y - 20
-    else
-        AddLabel(y, "|cffFFD700 #   Level   Time        Player          Deaths|r",
-            "GameFontHighlightSmall")
-        y = y - 16
-
-        for rank, e in ipairs(entries) do
-            local timeStr = FormatTime(e.time or 0)
-            local line = string.format(
-                " |cffffcc00#%-3d|r  %s%d|r     |cff00ff00%-10s|r  |cff69ccf0%-15s|r  %d",
-                rank, DifficultyColorHex(e.difficulty or 1), e.difficulty or 1,
-                timeStr, e.leader or "?", e.deaths or 0)
-            AddLabel(y, line, "GameFontHighlightSmall")
-            y = y - 15
-        end
-    end
-
-    ScrollChild:SetHeight(math.abs(y) + 10)
-end
-
--- ============================================================================
--- Panel: My Runs
--- ============================================================================
-
-function ShowMyRunsData(entries)
-    ClearContent()
-
-    local y = -8
-    AddLabel(y, "|cffFFD700My Best Runs:|r", "GameFontNormalLarge")
-    y = y - 28
-
-    if not entries or #entries == 0 then
-        AddLabel(y, "|cffaaaaaaNo completed challenges yet.|r")
-        y = y - 20
-    else
-        for _, e in ipairs(entries) do
-            local dungeonName = "Unknown"
-            for _, d in ipairs(dungeonData) do
-                if d.mapId == e.mapId then
-                    dungeonName = d.name
-                    break
-                end
-            end
-
-            local timeStr = FormatTime(e.time or 0)
-            local line = string.format(
-                " |cffff8000%-20s|r  %s%d|r     |cff00ff00%-10s|r  %d deaths",
-                dungeonName, DifficultyColorHex(e.difficulty or 1),
-                e.difficulty or 1, timeStr, e.deaths or 0)
-            AddLabel(y, line, "GameFontHighlightSmall")
-            y = y - 15
-        end
-    end
-
-    ScrollChild:SetHeight(math.abs(y) + 10)
-end
-
--- ============================================================================
--- Panel: Records (Boss Kill Snapshots)
--- ============================================================================
-
-function ShowRecordsPanel()
-    ClearContent()
-
-    local y = -8
-    AddLabel(y, "|cffFFD700Boss Kill Records - Select Dungeon:|r",
-        "GameFontNormalLarge")
-    y = y - 28
-
-    if not dungeonData or #dungeonData == 0 then
-        AddLabel(y, "|cffaaaaaaNo dungeons loaded.|r")
-        ScrollChild:SetHeight(math.abs(y) + 30)
-        return
-    end
-
-    for i, d in ipairs(dungeonData) do
-        AddClickableText(y, "|cffffffff" .. (d.name or "Unknown") .. "|r", function()
-            AIO.Msg()
-                :Add("DungeonChallenge", "RequestSnapshots", d.mapId)
-                :Send()
-        end)
-        y = y - 24
-    end
-
-    ScrollChild:SetHeight(math.abs(y) + 10)
-end
-
-function ShowSnapshotData(mapId, entries)
-    ClearContent()
-
-    local dungeonName = "Unknown"
-    for _, d in ipairs(dungeonData) do
-        if d.mapId == mapId then
-            dungeonName = d.name
-            break
-        end
-    end
-
-    local y = -8
-    AddLabel(y, string.format("|cffFFD700Boss Records: %s|r", dungeonName),
-        "GameFontNormalLarge")
-    y = y - 22
-
-    AddClickableText(y, "|cff888888<< Back|r", function()
-        ShowRecordsPanel()
-    end)
-    y = y - 30
-    AddDivider(y)
-    y = y - 10
-
-    if not entries or #entries == 0 then
-        AddLabel(y, "|cffaaaaaaNo records yet.|r")
-        y = y - 20
-    else
-        for _, e in ipairs(entries) do
-            local timeStr = FormatTime(e.snapTime or 0)
-            local finalTag = ""
-            if e.isFinal then
-                finalTag = " |cff00ff00[FINAL]|r"
-            end
-            local rewardTag = ""
-            if e.rewarded then
-                rewardTag = " |cffffcc00[REWARDED]|r"
-            end
-
-            local fightTag = ""
-            if (e.combatTime or 0) > 0 then
-                fightTag = string.format("  |cffffff00fight %s|r", FormatTime(e.combatTime))
-            end
-
-            local line = string.format(
-                " %sLv%d|r  |cffff8000%s|r  at |cff00ff00%s|r%s  |cffaaaaaa%d deaths (+%ds)|r  |cff69ccf0%s|r%s%s",
-                DifficultyColorHex(e.difficulty or 1), e.difficulty or 1,
-                e.bossName or "?", timeStr, fightTag, e.deaths or 0, e.penalty or 0,
-                e.playerName or "?", finalTag, rewardTag)
-            AddLabel(y, line, "GameFontHighlightSmall")
-            y = y - 16
-        end
-    end
-
-    ScrollChild:SetHeight(math.abs(y) + 10)
-end
-
--- ============================================================================
--- Active Run Tracker Frame
--- ============================================================================
-
-local activeRunData = nil
--- { dungeonName, difficulty, timerSeconds, totalBosses, affixString,
---   startClientTime, bossesKilled, deathCount, penaltyTime,
---   bossKills = { {name, time}, ... }, completed, completionTime, inTime }
-
-AIO.AddSavedVarChar("DChallenge_TrackerPos")
-DChallenge_TrackerPos = DChallenge_TrackerPos or {}
-
-local TRACKER_W = 250
-local TRK_PAD = 8
-local TRK_INNER = TRACKER_W - 2 * TRK_PAD
-
-local TrackerFrame = FLUI.Hud("DCTrackerFrame")
-TrackerFrame:SetWidth(TRACKER_W)
-TrackerFrame:SetHeight(180)
-TrackerFrame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -180)
-TrackerFrame:SetMovable(true)
-TrackerFrame:EnableMouse(true)
-TrackerFrame:RegisterForDrag("LeftButton")
-TrackerFrame:SetScript("OnDragStart", TrackerFrame.StartMoving)
-TrackerFrame:SetScript("OnDragStop", TrackerFrame.StopMovingOrSizing)
-TrackerFrame:SetFrameStrata("HIGH")
-TrackerFrame:Hide()
-
-AIO.SavePosition(TrackerFrame, true)
-
--- Close button
-local trkClose = CreateFrame("Button", nil, TrackerFrame, "UIPanelCloseButton")
-trkClose:SetPoint("TOPRIGHT", 2, 2)
-trkClose:SetScale(0.65)
-trkClose:SetScript("OnClick", function() TrackerFrame:Hide() end)
-
--- Title: "+Level - DungeonName"
-local trkTitle = TrackerFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-trkTitle:SetPoint("TOPLEFT", TRK_PAD, -TRK_PAD)
-trkTitle:SetWidth(TRK_INNER - 16)
-trkTitle:SetJustifyH("LEFT")
-
--- Affixes
-local trkAffixes = TrackerFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-trkAffixes:SetPoint("TOPLEFT", trkTitle, "BOTTOMLEFT", 0, -1)
-trkAffixes:SetWidth(TRK_INNER)
-trkAffixes:SetJustifyH("LEFT")
-
--- Separator 1
-local trkSep1 = FLUI.Line(TrackerFrame)
-trkSep1:SetPoint("TOPLEFT", trkAffixes, "BOTTOMLEFT", -2, -3)
-trkSep1:SetWidth(TRK_INNER + 4)
-trkSep1:SetHeight(1)
-
--- Timer remaining (large)
-local trkTimer = TrackerFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-trkTimer:SetPoint("TOPLEFT", trkSep1, "BOTTOMLEFT", 2, -4)
-trkTimer:SetJustifyH("LEFT")
-
--- Timer detail (elapsed / total)
-local trkTimerDetail = TrackerFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-trkTimerDetail:SetPoint("LEFT", trkTimer, "RIGHT", 6, 0)
-trkTimerDetail:SetJustifyH("LEFT")
-
--- +2/+3 thresholds
-local trkThresh = TrackerFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-trkThresh:SetPoint("TOPLEFT", trkTimer, "BOTTOMLEFT", 0, -2)
-trkThresh:SetWidth(TRK_INNER)
-trkThresh:SetJustifyH("LEFT")
-
--- Separator 2
-local trkSep2 = FLUI.Line(TrackerFrame)
-trkSep2:SetPoint("TOPLEFT", trkThresh, "BOTTOMLEFT", -2, -3)
-trkSep2:SetWidth(TRK_INNER + 4)
-trkSep2:SetHeight(1)
-
--- Boss list (multi-line)
-local trkBosses = TrackerFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-trkBosses:SetPoint("TOPLEFT", trkSep2, "BOTTOMLEFT", 2, -3)
-trkBosses:SetWidth(TRK_INNER)
-trkBosses:SetJustifyH("LEFT")
-
--- Separator 3
-local trkSep3 = FLUI.Line(TrackerFrame)
-trkSep3:SetPoint("TOPLEFT", trkBosses, "BOTTOMLEFT", -2, -3)
-trkSep3:SetWidth(TRK_INNER + 4)
-trkSep3:SetHeight(1)
-
--- Deaths
-local trkDeaths = TrackerFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-trkDeaths:SetPoint("TOPLEFT", trkSep3, "BOTTOMLEFT", 2, -3)
-trkDeaths:SetWidth(TRK_INNER)
-trkDeaths:SetJustifyH("LEFT")
-
--- Helper: format seconds as MM:SS (with floor)
-local function FmtTime(sec)
-    sec = math.max(0, math.floor(sec))
-    return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
-end
-
--- Update tracker display (called from OnUpdate)
-local function UpdateTrackerDisplay()
-    if not activeRunData then return end
-
-    local run = activeRunData
-    local clientElapsed = GetTime() - run.startClientTime
-    local effectiveElapsed = clientElapsed + run.penaltyTime
-    local remaining = run.timerSeconds - effectiveElapsed
-
-    -- If completed, freeze at completion time
-    if run.completed then
-        effectiveElapsed = run.completionTime
-        remaining = run.timerSeconds - effectiveElapsed
-    end
-
-    -- Title
-    local diffHex = DifficultyColorHex(run.difficulty)
-    trkTitle:SetText(string.format("%s+%d|r - |cffffffff%s|r",
-        diffHex, run.difficulty, run.dungeonName))
-
-    -- Affixes
-    trkAffixes:SetText("|cffff8000" .. run.affixString .. "|r")
-
-    -- Timer color
-    local timerColor
-    if run.completed then
-        timerColor = run.inTime and "|cff00ff00" or "|cffff0000"
-    elseif remaining > run.timerSeconds * 0.4 then
-        timerColor = "|cff00ff00"
-    elseif remaining > run.timerSeconds * 0.2 then
-        timerColor = "|cffffff00"
-    elseif remaining > 0 then
-        timerColor = "|cffff0000"
-    else
-        timerColor = "|cff888888"
-    end
-
-    -- Timer text
-    if run.completed then
-        local tag = run.inTime and "COMPLETED" or "OVER TIME"
-        trkTimer:SetText(string.format("%s%s %s|r",
-            timerColor, tag, FmtTime(effectiveElapsed)))
-        trkTimerDetail:SetText("")
-    else
-        trkTimer:SetText(string.format("%s%s|r",
-            timerColor, FmtTime(math.max(0, remaining))))
-        trkTimerDetail:SetText(string.format("|cffaaaaaa(%s / %s)|r",
-            FmtTime(effectiveElapsed), FmtTime(run.timerSeconds)))
-    end
-
-    -- +2/+3 thresholds (complete within 80%/60% of timer)
-    local thresh2 = run.timerSeconds * 0.8
-    local thresh3 = run.timerSeconds * 0.6
-    local rem2 = thresh2 - effectiveElapsed
-    local rem3 = thresh3 - effectiveElapsed
-    local c2 = rem2 > 0 and "|cff00ff00" or "|cffff0000"
-    local c3 = rem3 > 0 and "|cff00ff00" or "|cffff0000"
-    trkThresh:SetText(string.format(
-        "%s+2 (%s): %s|r  %s+3 (%s): %s|r",
-        c2, FmtTime(thresh2), FmtTime(math.max(0, rem2)),
-        c3, FmtTime(thresh3), FmtTime(math.max(0, rem3))))
-
-    -- Boss progress
-    local bossLines = {}
-    for i = 1, run.totalBosses do
-        local bk = run.bossKills[i]
-        if bk then
-            table.insert(bossLines, string.format(
-                "|cff00ff00- 1/1 %s|r  |cffaaaaaa%s|r",
-                bk.name, FmtTime(bk.time)))
+    if d then
+        art:Show()
+        if d.picture ~= "" then
+            SetBanner(banner, d.picture)
+            banner:Show()
         else
-            table.insert(bossLines, string.format(
-                "|cff666666- 0/1 Boss %d|r", i))
+            banner:Hide()
         end
-    end
-    trkBosses:SetText(table.concat(bossLines, "\n"))
-
-    -- Deaths
-    if run.deathCount > 0 then
-        trkDeaths:SetText(string.format(
-            "|cffff0000%d Deaths|r  |cffff4444-%s|r",
-            run.deathCount, FmtTime(run.penaltyTime)))
+        if d.picture ~= "" and IsFinderArt(d.picture) then
+            SetBanner(bannerLight, d.picture)
+            bannerLight:Show()
+        else
+            bannerLight:Hide()
+        end
+        detailName:SetText(d.name)
+        detailInfo:SetText(string.format("%s  \194\183  %s  \194\183  %d minutes", CATEGORY_NAMES[d.category],
+            BossCount(d.bossCount), d.timer))
+        local favourite = prefs.favourites[d.id]
+        star.icon:SetDesaturated(not favourite)
+        star.icon:SetAlpha(favourite and 1 or 0.6)
     else
-        trkDeaths:SetText("|cff00ff000 Deaths|r")
+        art:Hide()
     end
-
-    -- Adjust frame height dynamically
-    -- Base: pad(8) + title(16) + affixes(12) + sep(7) + timer(18) + thresh(14) + sep(7) + sep(7) + deaths(14) + pad(8)
-    local bossHeight = run.totalBosses * 14
-    local height = 8 + 16 + 12 + 7 + 18 + 14 + 7 + bossHeight + 7 + 14 + 8
-    TrackerFrame:SetHeight(height)
+    RefreshPage()
 end
 
--- OnUpdate: tick tracker display
-local trackerUpdateTimer = 0
-TrackerFrame:SetScript("OnUpdate", function(self, elapsed)
-    trackerUpdateTimer = trackerUpdateTimer + elapsed
-    if trackerUpdateTimer >= 0.1 then
-        trackerUpdateTimer = 0
-        UpdateTrackerDisplay()
-    end
-end)
+-- ----------------------------------------------------------------------------
+-- Opening, waiting, group changes
+-- ----------------------------------------------------------------------------
 
--- Auto-hide timer for completed runs
-local autoHideTimer = nil
-
-local function StartAutoHide(delay)
-    autoHideTimer = delay
-    TrackerFrame:SetScript("OnUpdate", function(self, elapsed)
-        -- Continue updating display
-        trackerUpdateTimer = trackerUpdateTimer + elapsed
-        if trackerUpdateTimer >= 0.1 then
-            trackerUpdateTimer = 0
-            UpdateTrackerDisplay()
-        end
-        -- Count down auto-hide
-        if autoHideTimer then
-            autoHideTimer = autoHideTimer - elapsed
-            if autoHideTimer <= 0 then
-                autoHideTimer = nil
-                TrackerFrame:Hide()
-                activeRunData = nil
-            end
-        end
-    end)
+local function SetBests(own, server)
+    wipe(ownBest)
+    wipe(serverBest)
+    for _, row in ipairs(own or {}) do ownBest[row[1]] = { row[2], row[3] } end
+    for _, row in ipairs(server or {}) do serverBest[row[1]] = row[2] end
 end
 
--- ============================================================================
--- Mob Counter Frame (top-center HUD: pulled mobs + total spawns left)
--- Fed by the server-side per-instance scanner via the MobCounters message.
--- ============================================================================
-
-AIO.AddSavedVarChar("DChallenge_CounterPos")
-DChallenge_CounterPos = DChallenge_CounterPos or {}
-
-local counterHidden = false  -- manual toggle via /dc counters
-
-local COUNTER_W = 240
-
-local CounterFrame = FLUI.Hud("DCCounterFrame")
-CounterFrame:SetWidth(COUNTER_W)
-CounterFrame:SetHeight(46)
-CounterFrame:SetPoint("TOP", UIParent, "TOP", 0, -35)
-CounterFrame:SetMovable(true)
-CounterFrame:EnableMouse(true)
-CounterFrame:RegisterForDrag("LeftButton")
-CounterFrame:SetScript("OnDragStart", CounterFrame.StartMoving)
-CounterFrame:SetScript("OnDragStop", CounterFrame.StopMovingOrSizing)
-CounterFrame:SetFrameStrata("HIGH")
-CounterFrame:Hide()
-
-AIO.SavePosition(CounterFrame, true)
-
--- Line 1: currently pulled mobs
-local cntPulled = CounterFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-cntPulled:SetPoint("TOP", CounterFrame, "TOP", 0, -9)
-cntPulled:SetJustifyH("CENTER")
-
--- Line 2: remaining / total mob spawns
-local cntSpawns = CounterFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-cntSpawns:SetPoint("TOP", cntPulled, "BOTTOM", 0, -3)
-cntSpawns:SetJustifyH("CENTER")
-
-local function UpdateCounterDisplay(pulled, left, total)
-    local pulledColor = (pulled or 0) > 0 and "|cffff8000" or "|cff00ff00"
-    cntPulled:SetText(string.format(
-        "Mobs pulled: %s%d|r", pulledColor, pulled or 0))
-    cntSpawns:SetText(string.format(
-        "Total mob spawns left: |cff00ff00%d|r|cffaaaaaa/%d|r",
-        left or 0, total or 0))
-end
-
--- ============================================================================
--- Run Summary Frame (shown when a run ends: dungeon clear OR death)
--- ============================================================================
-
-local summaryShown = false        -- guards the end-of-run pull while a summary is up
-local summaryCountdown = nil       -- seconds left before auto-leave (client-driven)
-local summaryLeaveSent = false
-
-local SUMMARY_W = 340
-local SUM_PAD = 16
-
-local SummaryFrame = CreateFrame("Frame", "DCSummaryFrame", UIParent)
-SummaryFrame:SetWidth(SUMMARY_W)
-SummaryFrame:SetHeight(300)
-SummaryFrame:SetPoint("CENTER", 0, 80)
-SummaryFrame:SetMovable(true)
-SummaryFrame:EnableMouse(true)
-SummaryFrame:RegisterForDrag("LeftButton")
-SummaryFrame:SetScript("OnDragStart", SummaryFrame.StartMoving)
-SummaryFrame:SetScript("OnDragStop", SummaryFrame.StopMovingOrSizing)
-FLUI.Skin(SummaryFrame, "dialog")
-SummaryFrame:SetFrameStrata("DIALOG")
-SummaryFrame:Hide()
-table.insert(UISpecialFrames, "DCSummaryFrame")
-
-local sumHeader = SummaryFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-sumHeader:SetPoint("TOP", 0, -12)
-sumHeader:SetWidth(SUMMARY_W - 24)
-sumHeader:SetJustifyH("CENTER")
-
-local sumSub = SummaryFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-sumSub:SetPoint("TOP", sumHeader, "BOTTOM", 0, -4)
-sumSub:SetWidth(SUMMARY_W - 24)
-sumSub:SetJustifyH("CENTER")
-
-local sumBosses = SummaryFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-sumBosses:SetPoint("TOPLEFT", SUM_PAD, -56)
-sumBosses:SetWidth(SUMMARY_W - 2 * SUM_PAD)
-sumBosses:SetJustifyH("LEFT")
-
-local sumStats = SummaryFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-sumStats:SetPoint("TOPLEFT", sumBosses, "BOTTOMLEFT", 0, -8)
-sumStats:SetWidth(SUMMARY_W - 2 * SUM_PAD)
-sumStats:SetJustifyH("LEFT")
-
-local sumCountdown = SummaryFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-sumCountdown:SetPoint("BOTTOM", 0, 44)
-sumCountdown:SetWidth(SUMMARY_W - 24)
-sumCountdown:SetJustifyH("CENTER")
-
-local sumLeave = FLUI.Button(SummaryFrame, "Leave Now", 160, 26)
-sumLeave:SetPoint("BOTTOM", 0, 12)
-sumLeave:SetScript("OnClick", function()
-    if not summaryLeaveSent then
-        summaryLeaveSent = true
-        AIO.Msg():Add("DungeonChallenge", "RequestLeave"):Send()
-    end
-    summaryCountdown = nil
-    SummaryFrame:Hide()
-end)
-
--- Format a "delta vs best" line: green if faster, red if slower, grey if no record.
-local function FmtDelta(label, best, cur)
-    if not best or best <= 0 then
-        return string.format("%s: |cffaaaaaa(no record)|r", label)
-    end
-    local d = cur - best
-    if d < 0 then
-        return string.format("%s: |cff00ff00-%s (new best!)|r", label, FmtTime(-d))
-    elseif d == 0 then
-        return string.format("%s: |cffffff00even|r", label)
-    else
-        return string.format("%s: |cffff0000+%s|r", label, FmtTime(d))
+-- The list opens where the last dungeon is.
+local function RevealSelected()
+    for i, d in ipairs(shownDungeons) do
+        if d == selected then ScrollTo(i - math.floor(ROWS / 2)) end
     end
 end
 
--- Client-driven countdown: when it reaches 0, auto-trigger the leave.
-SummaryFrame:SetScript("OnUpdate", function(self, elapsed)
-    if summaryCountdown == nil then return end
-    summaryCountdown = summaryCountdown - elapsed
-    if summaryCountdown <= 0 then
-        summaryCountdown = nil
-        sumCountdown:SetText("|cffaaaaaaLeaving...|r")
-        if not summaryLeaveSent then
-            summaryLeaveSent = true
-            AIO.Msg():Add("DungeonChallenge", "RequestLeave"):Send()
-        end
-    else
-        sumCountdown:SetText(string.format(
-            "|cffaaaaaaLeaving in |r|cffffd700%d|r|cffaaaaaas (or click below)|r",
-            math.ceil(summaryCountdown)))
+local function OpenWindow()
+    currentTab = "challenge"
+    SetStatus()
+    if listState == "ready" then
+        Ask("RequestBests")
+    elseif listState ~= "loading" then
+        listState = "loading"
+        waitUntil.list = GetTime() + ANSWER_TIMEOUT
+        Ask("RequestList")
     end
-end)
-
--- Watcher: while a run is active and not yet summarised, detect end-of-run on the
--- client (death or final boss) and pull the authoritative result from the server.
--- This covers deaths the Lua server cannot see (environmental/affix kills).
-local watcherAccum = 0
-local WatcherFrame = CreateFrame("Frame", "DCWatcherFrame", UIParent)
-WatcherFrame:SetScript("OnUpdate", function(self, elapsed)
-    if summaryShown or not activeRunData then return end
-    watcherAccum = watcherAccum + elapsed
-    if watcherAccum < 1.5 then return end
-    watcherAccum = 0
-    local ended = UnitIsDeadOrGhost("player")
-        or (activeRunData.totalBosses and activeRunData.bossesKilled >= activeRunData.totalBosses)
-    if ended then
-        AIO.Msg():Add("DungeonChallenge", "RequestRunEnd"):Send()
-    end
-end)
-
--- ============================================================================
--- AIO Client Handlers (called from server)
--- ============================================================================
-
--- IMPORTANT: Use a GLOBAL handler table that persists across addon reloads.
--- AIO.AddHandlers only allows one registration per name, and the internal
--- handler wrapper holds a reference to the TABLE object. By using a global
--- table and updating its functions in-place, the old registration still
--- dispatches to the NEW function closures (which reference current locals).
-if not DC_ClientHandlers then
-    DC_ClientHandlers = {}
-end
-
--- NOTE: AIO always passes 'player' as the first argument to client handlers,
--- even on the client side. All handlers must accept (player, ...) signature.
-
--- Receive config via AIO init message (small payload)
-DC_ClientHandlers.InitConfig = function(player, cfg)
-    config = cfg or {}
-end
-
--- Begin receiving dungeon/affix data (sent individually after login)
-DC_ClientHandlers.InitBegin = function(player, dungeonCount, affixCount)
-    dungeonData = {}
-    affixData = {}
-end
-
--- Receive a single dungeon (flat parameters, no nested tables)
-DC_ClientHandlers.InitDungeon = function(player, mapId, name, timerMinutes, bossCount)
-    table.insert(dungeonData, {
-        mapId        = mapId,
-        name         = name,
-        timerMinutes = timerMinutes,
-        bossCount    = bossCount,
-    })
-end
-
--- Receive a single affix (flat parameters)
-DC_ClientHandlers.InitAffix = function(player, id, name, desc, minDiff, spellId)
-    table.insert(affixData, {
-        id      = id,
-        name    = name,
-        desc    = desc,
-        minDiff = minDiff,
-        spellId = spellId,
-    })
-end
-
--- All init data received
-DC_ClientHandlers.InitComplete = function(player)
-    DEFAULT_CHAT_FRAME:AddMessage(string.format(
-        "|cff00ff00[Dungeon Challenge]|r Loaded %d dungeons, %d affixes.",
-        #dungeonData, #affixData))
-end
-
--- Server tells us to show the UI
-DC_ClientHandlers.ShowUI = function(player)
-    if MainFrame:IsShown() then
-        MainFrame:Hide()
-        return
-    end
-
-    currentTab = "dungeons"
-    MarkTab(1)
-    ShowDungeonPanel()
+    RefreshList()
+    RefreshDetail()
     MainFrame:Show()
 end
 
--- Receive leaderboard data
-DC_ClientHandlers.LeaderboardData = function(player, mapId, entries)
-    ShowLeaderboardData(mapId, entries or {})
+local function ToggleWindow()
+    if MainFrame:IsShown() then MainFrame:Hide() else OpenWindow() end
 end
 
--- Receive personal runs data
-DC_ClientHandlers.MyRunsData = function(player, entries)
-    ShowMyRunsData(entries or {})
+MainFrame:SetScript("OnHide", function()
+    search:ClearFocus()
+    waitUntil.start = nil
+end)
+
+local waitTick = 0
+MainFrame:SetScript("OnUpdate", function(self, elapsed)
+    waitTick = waitTick + elapsed
+    if waitTick < 0.25 then return end
+    waitTick = 0
+    local now = GetTime()
+    if waitUntil.start and now >= waitUntil.start then
+        waitUntil.start = nil
+        SetStatus("No answer from the server.", true)
+        RefreshStart()
+    end
+    if waitUntil.list and now >= waitUntil.list then
+        waitUntil.list = nil
+        listState = "none"
+        RefreshList()
+    end
+    if waitUntil.page and now >= waitUntil.page then
+        waitUntil.page = nil
+        detailHint:SetText("No answer from the server.")
+    end
+end)
+
+MainFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
+MainFrame:RegisterEvent("PARTY_LEADER_CHANGED")
+MainFrame:RegisterEvent("RAID_ROSTER_UPDATE")
+MainFrame:SetScript("OnEvent", function(self)
+    if self:IsShown() and currentTab == "challenge" then RefreshStart() end
+end)
+
+-- ============================================================================
+-- What the server sends (the table is registered in dungeon_challenge_tracker.lua).
+-- The first parameter of every handler is the player.
+-- ============================================================================
+
+-- The whole list, sent once per session when the window opens for the first time.
+DC_ClientHandlers.ListBegin = function(player, cfg, weekAffixes)
+    config = cfg or config
+    affixes = weekAffixes or {}
+    table.sort(affixes, function(a, b)
+        if a.minLevel ~= b.minLevel then return a.minLevel < b.minLevel end
+        return a.id < b.id
+    end)
+    dungeons, dungeonById = {}, {}
 end
 
--- Receive snapshot data
-DC_ClientHandlers.SnapshotData = function(player, mapId, entries)
-    ShowSnapshotData(mapId, entries or {})
+DC_ClientHandlers.ListPart = function(player, part)
+    for _, row in ipairs(part or {}) do
+        local d = {
+            id = row[1], name = row[2], category = row[3], timer = row[4], bossCount = row[5],
+            picture = row[6], icon = row[7], bosses = row[8], endBoss = row[9], heroicVersion = row[10],
+        }
+        if not CATEGORY_NAMES[d.category] or d.category == 0 then d.category = 4 end
+        d.sortName = SortKey(d.name)
+        d.searchText = (d.name .. " " .. CATEGORY_NAMES[d.category] .. " " .. table.concat(d.bosses, " ")):lower()
+        table.insert(dungeons, d)
+        dungeonById[d.id] = d
+    end
+end
+
+DC_ClientHandlers.ListEnd = function(player, own, server)
+    listState = "ready"
+    waitUntil.list = nil
+    SetBests(own, server)
+    RefreshList()
+    selected = dungeonById[prefs.selected or 0] or shownDungeons[1]
+    RevealSelected()
+    RefreshRows()
+    RefreshDetail()
+end
+
+-- The best levels, on every later opening.
+DC_ClientHandlers.Bests = function(player, own, server)
+    SetBests(own, server)
+    RefreshList()
+    if currentTab == "challenge" and selected then RefreshChallenge() end
+end
+
+-- The game object opens and closes the window.
+DC_ClientHandlers.ShowUI = function(player)
+    ToggleWindow()
+end
+
+DC_ClientHandlers.LeaderboardData = function(player, dungeonId, entries)
+    ReceiveTable("leaderboard", dungeonId, entries)
+end
+
+DC_ClientHandlers.MyRunsData = function(player, dungeonId, entries)
+    ReceiveTable("myruns", dungeonId, entries)
+end
+
+DC_ClientHandlers.SnapshotData = function(player, dungeonId, entries)
+    ReceiveTable("records", dungeonId, entries)
 end
 
 -- Challenge started notification
@@ -1353,194 +1039,20 @@ DC_ClientHandlers.ChallengeStarted = function(player, dungeonName, difficulty, s
         "|cff00ff00[Dungeon Challenge]|r |cffff8000%s|r started: "
         .. "|cff00ff00%s|r at Level |cffff8000%d|r!",
         starterName or "?", dungeonName or "?", difficulty or 0))
+    waitUntil.start = nil
     MainFrame:Hide()
 end
 
--- Error from server
+-- A refusal: in the window's status line, or in the chat when it is closed.
 DC_ClientHandlers.Error = function(player, errorMsg)
+    waitUntil.start = nil
+    if MainFrame:IsShown() then
+        SetStatus(errorMsg or "Unknown error", true)
+        RefreshStart()
+        return
+    end
     DEFAULT_CHAT_FRAME:AddMessage(
         "|cffff0000[Dungeon Challenge]|r " .. (errorMsg or "Unknown error"))
-end
-
--- ============================================================================
--- Active Run Tracker Handlers
--- ============================================================================
-
--- Server signals run has started (player entered dungeon). A run restored
--- after a restart or a reconnect also sends its elapsed time, bosses killed,
--- deaths and penalty.
-DC_ClientHandlers.RunStart = function(player, dungeonName, difficulty, timerSeconds, totalBosses, affixString,
-        elapsedSeconds, bossesKilled, deathCount, penaltyTime)
-    activeRunData = {
-        dungeonName = dungeonName or "Unknown",
-        difficulty = difficulty or 1,
-        timerSeconds = timerSeconds or 1800,
-        totalBosses = totalBosses or 3,
-        affixString = affixString or "None",
-        startClientTime = GetTime() - (elapsedSeconds or 0),
-        bossesKilled = bossesKilled or 0,
-        deathCount = deathCount or 0,
-        penaltyTime = penaltyTime or 0,
-        bossKills = {},
-        completed = false,
-        completionTime = 0,
-        inTime = false,
-    }
-    autoHideTimer = nil
-    summaryShown = false
-    summaryCountdown = nil
-    summaryLeaveSent = false
-    SummaryFrame:Hide()
-    TrackerFrame:Show()
-    -- Mob counter HUD: reset; shown by the first MobCounters update
-    counterHidden = false
-    CounterFrame:Hide()
-    DEFAULT_CHAT_FRAME:AddMessage(string.format(
-        "|cff00ff00[Dungeon Challenge]|r Tracker active: |cffff8000%s|r +%d",
-        dungeonName or "?", difficulty or 0))
-end
-
--- Live mob counters from the server-side instance scanner.
--- summaryShown guard: after a wipe the run-end summary is up while the
--- scanner may still push (mobs evading) — don't pop the HUD back open.
-DC_ClientHandlers.MobCounters = function(player, pulled, left, total)
-    if not activeRunData or activeRunData.completed or summaryShown then return end
-    UpdateCounterDisplay(pulled, left, total)
-    if not counterHidden then
-        CounterFrame:Show()
-    end
-end
-
--- Boss killed notification
-DC_ClientHandlers.BossKilled = function(player, bossName, bossIndex, killElapsed)
-    if not activeRunData then return end
-    activeRunData.bossesKilled = bossIndex or (activeRunData.bossesKilled + 1)
-    table.insert(activeRunData.bossKills, {
-        name = bossName or "Unknown Boss",
-        time = killElapsed or 0,
-    })
-    UpdateTrackerDisplay()
-end
-
--- Death update notification
-DC_ClientHandlers.DeathUpdate = function(player, deathCount, penaltyTime)
-    if not activeRunData then return end
-    activeRunData.deathCount = deathCount or 0
-    activeRunData.penaltyTime = penaltyTime or 0
-    UpdateTrackerDisplay()
-end
-
--- Run completed (all bosses killed)
-DC_ClientHandlers.RunCompleted = function(player, totalElapsed, inTime)
-    if not activeRunData then return end
-    activeRunData.completed = true
-    activeRunData.completionTime = totalElapsed or 0
-    activeRunData.inTime = inTime
-    CounterFrame:Hide()
-    UpdateTrackerDisplay()
-
-    if inTime then
-        DEFAULT_CHAT_FRAME:AddMessage(
-            "|cff00ff00[Dungeon Challenge]|r |cff00ff00COMPLETED IN TIME!|r")
-    else
-        DEFAULT_CHAT_FRAME:AddMessage(
-            "|cff00ff00[Dungeon Challenge]|r |cffff0000Completed over time.|r")
-    end
-
-    -- Auto-hide tracker after 60 seconds
-    StartAutoHide(60)
-end
-
--- Run-end summary (dungeon clear OR death) — pulled via RequestRunEnd.
-DC_ClientHandlers.ShowRunSummary = function(player, outcome, dungeonName, difficulty,
-        effTime, inTime, deaths, bossKills, personalBest, globalBest, countdown)
-    summaryShown = true        -- stop the watcher from polling again
-    bossKills = bossKills or {}
-    effTime = effTime or 0
-    deaths = deaths or 0
-
-    -- The summary replaces the live tracker and the mob counter HUD.
-    autoHideTimer = nil
-    TrackerFrame:Hide()
-    CounterFrame:Hide()
-
-    local cleared = (outcome == 1)
-    if cleared then
-        sumHeader:SetText("|cff00ff00DUNGEON CLEARED!|r")
-    else
-        sumHeader:SetText("|cffff0000RUN ENDED|r")
-    end
-    sumSub:SetText(string.format("%s+%d|r |cffffffff%s|r",
-        DifficultyColorHex(difficulty or 1), difficulty or 1, dungeonName or "Dungeon"))
-
-    -- Boss split times
-    local lines = {}
-    for i, bk in ipairs(bossKills) do
-        local fight = ""
-        if (bk.combat or 0) > 0 then
-            fight = string.format("  |cffffff00(fight %s)|r", FmtTime(bk.combat))
-        end
-        table.insert(lines, string.format("|cff00ff00- %s|r  |cffaaaaaa%s|r%s",
-            bk.name or ("Boss " .. i), FmtTime(bk.time or 0), fight))
-    end
-    if #lines == 0 then
-        lines = { "|cff666666- No bosses defeated|r" }
-    end
-    sumBosses:SetText(table.concat(lines, "\n"))
-
-    -- Totals, deaths, and the best-time deltas
-    local stats = {}
-    local totalColor = inTime and "|cff00ff00" or "|cffff0000"
-    table.insert(stats, string.format("Total time: %s%s|r", totalColor, FmtTime(effTime)))
-    if deaths > 0 then
-        table.insert(stats, string.format("Deaths: |cffff0000%d|r", deaths))
-    else
-        table.insert(stats, "Deaths: |cff00ff000|r")
-    end
-    table.insert(stats, " ")
-    if cleared then
-        -- Show the signed delta vs the player's personal and the global best.
-        table.insert(stats, FmtDelta("Personal best", personalBest, effTime))
-        table.insert(stats, FmtDelta("Global best", globalBest, effTime))
-    else
-        -- A wipe has no comparable completion time: show the bests for reference.
-        local function BestRef(label, best)
-            if best and best > 0 then
-                return string.format("%s: |cffffffff%s|r", label, FmtTime(best))
-            end
-            return string.format("%s: |cffaaaaaa(no record)|r", label)
-        end
-        table.insert(stats, BestRef("Personal best", personalBest))
-        table.insert(stats, BestRef("Global best", globalBest))
-    end
-    sumStats:SetText(table.concat(stats, "\n"))
-
-    -- Size the frame to its content
-    local bodyLines = math.max(1, #lines) + #stats
-    SummaryFrame:SetHeight(56 + bodyLines * 14 + 78)
-
-    -- Start the client-driven countdown (drives the auto-leave at 0)
-    summaryLeaveSent = false
-    summaryCountdown = countdown or 30
-
-    SummaryFrame:Show()
-end
-
--- Run ended (player left dungeon or run was abandoned)
-DC_ClientHandlers.RunEnd = function(player)
-    activeRunData = nil
-    summaryShown = false
-    summaryCountdown = nil
-    summaryLeaveSent = false
-    TrackerFrame:Hide()
-    CounterFrame:Hide()
-    SummaryFrame:Hide()
-end
-
--- Only register once — avoids AIO "already registered" assert on addon reload
-if not DC_HandlersRegistered then
-    AIO.AddHandlers("DungeonChallenge", DC_ClientHandlers)
-    DC_HandlersRegistered = true
 end
 
 -- ============================================================================
@@ -1552,42 +1064,12 @@ SLASH_DUNGEONCHALLENGE2 = "/dungeonchallenge"
 SlashCmdList["DUNGEONCHALLENGE"] = function(msg)
     msg = (msg or ""):lower():trim()
 
-    -- /dc tracker — toggle active run tracker
     if msg == "tracker" then
-        if TrackerFrame:IsShown() then
-            TrackerFrame:Hide()
-        elseif activeRunData then
-            TrackerFrame:Show()
-        else
-            DEFAULT_CHAT_FRAME:AddMessage(
-                "|cff00ff00[Dungeon Challenge]|r No active run to track.")
-        end
-        return
-    end
-
-    -- /dc counters — toggle top-center mob counter HUD
-    if msg == "counters" then
-        if CounterFrame:IsShown() then
-            counterHidden = true
-            CounterFrame:Hide()
-        elseif activeRunData and not activeRunData.completed then
-            counterHidden = false
-            CounterFrame:Show()
-        else
-            DEFAULT_CHAT_FRAME:AddMessage(
-                "|cff00ff00[Dungeon Challenge]|r No active run.")
-        end
-        return
-    end
-
-    -- Default: toggle main UI
-    if MainFrame:IsShown() then
-        MainFrame:Hide()
+        DC_Run.ToggleTracker()
+    elseif msg == "counters" then
+        DC_Run.ToggleCounters()
     else
-        currentTab = "dungeons"
-        MarkTab(1)
-        ShowDungeonPanel()
-        MainFrame:Show()
+        ToggleWindow()
     end
 end
 

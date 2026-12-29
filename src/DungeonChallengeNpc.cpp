@@ -48,7 +48,7 @@ constexpr uint32 DUNGEONS_PER_PAGE = 20;
 
 struct PlayerChallengeSelection
 {
-    uint32 selectedMapId;
+    uint32 selectedDungeonId;
     uint32 selectedDifficulty;
     std::string selectedDungeonName;
 };
@@ -102,7 +102,7 @@ public:
             if (dungeonIndex < dungeons.size())
             {
                 auto& sel = _playerSelections[player->GetGUID()];
-                sel.selectedMapId = dungeons[dungeonIndex].mapId;
+                sel.selectedDungeonId = dungeons[dungeonIndex].dungeonId;
                 sel.selectedDungeonName = dungeons[dungeonIndex].name;
                 ShowDifficultyMenu(player, creature);
             }
@@ -125,7 +125,7 @@ public:
             uint32 dungeonIndex = action - GOSSIP_LEADERBOARD_OFFSET;
             auto const& dungeons = sDungeonChallengeMgr->GetAllDungeons();
             if (dungeonIndex < dungeons.size())
-                ShowLeaderboardForDungeon(player, creature, dungeons[dungeonIndex].mapId,
+                ShowLeaderboardForDungeon(player, creature, dungeons[dungeonIndex].dungeonId,
                     dungeons[dungeonIndex].name);
             return true;
         }
@@ -136,7 +136,7 @@ public:
             uint32 dungeonIndex = action - GOSSIP_SNAPSHOT_OFFSET;
             auto const& dungeons = sDungeonChallengeMgr->GetAllDungeons();
             if (dungeonIndex < dungeons.size())
-                ShowSnapshotsForDungeon(player, creature, dungeons[dungeonIndex].mapId,
+                ShowSnapshotsForDungeon(player, creature, dungeons[dungeonIndex].dungeonId,
                     dungeons[dungeonIndex].name);
             return true;
         }
@@ -323,7 +323,7 @@ private:
         float hpMult = sDungeonChallengeMgr->GetHealthMultiplier(sel.selectedDifficulty);
         float dmgMult = sDungeonChallengeMgr->GetDamageMultiplier(sel.selectedDifficulty);
         auto affixes = sDungeonChallengeMgr->GetAffixesForDifficulty(sel.selectedDifficulty);
-        uint32 timer = sDungeonChallengeMgr->GetTimerForDungeon(sel.selectedMapId);
+        uint32 timer = sDungeonChallengeMgr->GetTimerForDungeon(sel.selectedDungeonId);
 
         // Build affix description
         std::string affixStr;
@@ -349,11 +349,11 @@ private:
             "Timer: |cffffff00{} minutes|r\n"
             "Death Penalty: |cffff0000+{}s per death|r\n"
             "Affixes: |cffff8000{}|r\n\n"
-            "~5%% of mobs receive random affixes!",
+            "About {}% of the enemies carry the affixes.",
             sel.selectedDungeonName, sel.selectedDifficulty, hpMult, dmgMult,
-            timer / 60, sDungeonChallengeMgr->GetDeathPenalty(), affixStr);
+            timer / 60, sDungeonChallengeMgr->GetDeathPenalty(), affixStr, sDungeonChallengeMgr->GetAffixPercentage());
 
-        ChatHandler(player->GetSession()).PSendSysMessage("%s", confirmText.c_str());
+        ChatHandler(player->GetSession()).SendSysMessage(confirmText);
 
         AddGossipItemFor(player, GOSSIP_ICON_BATTLE,
             "|TInterface\\Icons\\Achievement_Dungeon_ClassicDungeonMaster:30:30|t |cff00ff00GO! Start Challenge!|r",
@@ -399,7 +399,7 @@ private:
         }
 
         // Get dungeon info
-        DungeonInfo const* dungeonInfo = sDungeonChallengeMgr->GetDungeonInfo(sel.selectedMapId);
+        DungeonInfo const* dungeonInfo = sDungeonChallengeMgr->GetDungeonInfo(sel.selectedDungeonId);
         if (!dungeonInfo)
         {
             ChatHandler(player->GetSession()).PSendSysMessage(
@@ -413,7 +413,10 @@ private:
         else
             player->SetDungeonDifficulty(DUNGEON_DIFFICULTY_HEROIC);
         player->SendDungeonDifficulty(group != nullptr);
-        sDungeonChallengeMgr->ReleaseOldInstances(player, sel.selectedMapId);
+        uint32 const mapId = dungeonInfo->GetMapId();
+        sDungeonChallengeMgr->ReleaseOldInstances(player, mapId);
+
+        ChallengeStartScope const noRequirements(mapId);
 
         // Announce and teleport
         if (group)
@@ -426,7 +429,7 @@ private:
                         "|cff00ff00[Dungeon Challenge]|r |cffff8000{}|r started a challenge: "
                         "|cff00ff00{}|r at Level |cffff8000{}|r! Teleporting...",
                         player->GetName(), dungeonInfo->name, sel.selectedDifficulty);
-                    member->TeleportTo(sel.selectedMapId,
+                    member->TeleportTo(mapId,
                         dungeonInfo->entranceX, dungeonInfo->entranceY,
                         dungeonInfo->entranceZ, dungeonInfo->entranceO);
                 }
@@ -439,14 +442,14 @@ private:
                 "|cff00ff00[Dungeon Challenge]|r Challenge started: "
                 "|cff00ff00{}|r at Level |cffff8000{}|r! Teleporting...",
                 dungeonInfo->name, sel.selectedDifficulty);
-            player->TeleportTo(sel.selectedMapId,
+            player->TeleportTo(mapId,
                 dungeonInfo->entranceX, dungeonInfo->entranceY,
                 dungeonInfo->entranceZ, dungeonInfo->entranceO);
         }
 
         // Store pending challenge info (will be picked up by OnPlayerMapChanged)
         sDungeonChallengePending->AddPending(player->GetGUID(),
-            sel.selectedMapId, sel.selectedDifficulty);
+            sel.selectedDungeonId, sel.selectedDifficulty);
 
         // Clean up selection
         _playerSelections.erase(player->GetGUID());
@@ -474,11 +477,11 @@ private:
         SendGossipMenuFor(player, creature->GetEntry(), creature->GetGUID());
     }
 
-    void ShowLeaderboardForDungeon(Player* player, Creature* creature, uint32 mapId, std::string const& dungeonName)
+    void ShowLeaderboardForDungeon(Player* player, Creature* creature, uint32 dungeonId, std::string const& dungeonName)
     {
         player->PlayerTalkClass->ClearMenus();
 
-        auto entries = sDungeonChallengeMgr->GetLeaderboard(mapId, 0, 10);
+        auto entries = sDungeonChallengeMgr->GetLeaderboard(dungeonId, 0, 10);
 
         ChatHandler(player->GetSession()).PSendSysMessage(
             "|cff00ff00[Dungeon Challenge]|r Leaderboard: |cffff8000{}|r", dungeonName);
@@ -525,7 +528,7 @@ private:
         {
             for (auto const& entry : entries)
             {
-                DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(entry.mapId);
+                DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(entry.dungeonId);
                 std::string dungeonName = info ? info->name : "Unknown";
                 uint32 min = entry.completionTime / 60;
                 uint32 sec = entry.completionTime % 60;
@@ -562,11 +565,11 @@ private:
         SendGossipMenuFor(player, creature->GetEntry(), creature->GetGUID());
     }
 
-    void ShowSnapshotsForDungeon(Player* player, Creature* creature, uint32 mapId, std::string const& dungeonName)
+    void ShowSnapshotsForDungeon(Player* player, Creature* creature, uint32 dungeonId, std::string const& dungeonName)
     {
         player->PlayerTalkClass->ClearMenus();
 
-        auto snapshots = sDungeonChallengeMgr->GetSnapshotsForDungeon(mapId, 0, 20);
+        auto snapshots = sDungeonChallengeMgr->GetSnapshotsForDungeon(dungeonId, 0, 20);
 
         ChatHandler(player->GetSession()).PSendSysMessage(
             "|cff00ff00[Dungeon Challenge]|r Boss Kill Records: |cffff8000{}|r", dungeonName);
@@ -620,7 +623,7 @@ private:
             return;
         }
 
-        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(run->mapId);
+        DungeonInfo const* info = sDungeonChallengeMgr->GetDungeonInfo(run->dungeonId);
         std::string dungeonName = info ? info->name : "Unknown";
 
         std::string stateStr;
