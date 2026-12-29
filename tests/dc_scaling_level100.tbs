@@ -18,9 +18,10 @@ do a gossip stone
 expect output has "Start Dungeon Challenge"
 do a select 0
 expect output has "Utgarde Keep"
-do a select 0
+do a select 14
 expect output has "Level 100"
 do a select 25
+expect output has "Utgarde Keep"
 do a select 0
 waitfor a map 574 timeout 20s
 waitfor gm map 574 timeout 20s

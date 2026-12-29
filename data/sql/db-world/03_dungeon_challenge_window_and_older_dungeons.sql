@@ -549,7 +549,7 @@ INSERT INTO `dungeon_challenge_door` (`map_id`, `gameobject_entry`, `comment`) V
 -- ----------------------------------------------------------------------------
 DELETE FROM `dungeon_challenge_scale` WHERE `map_id` IN (269, 540, 542, 543, 545, 546, 547, 552, 553, 554, 555, 556, 557, 558, 560, 585, 33, 34, 36, 43, 47, 48, 70, 90, 109, 129, 189, 209, 229, 230, 289, 329, 349, 389, 429);
 INSERT INTO `dungeon_challenge_scale` (`map_id`, `trash_health`, `trash_damage`, `boss_health`, `boss_damage`, `uplift_level`, `trash_melee`, `boss_melee`, `comment`) VALUES
-(269, 1.3, 1.7, 1.2, 0.75, 80, 1.15, 1.1, 'The Black Morass (levels 68-72)'),
+(269, 1.3, 2.4, 1.2, 0.75, 80, 1.15, 1.1, 'The Black Morass (levels 68-72)'),
 (540, 1.3, 1.45, 1.15, 0.85, 80, 1.1, 1.25, 'The Shattered Halls (levels 70-71)'),
 (542, 1.3, 1.35, 1.9, 1.45, 80, 0.95, 1, 'The Blood Furnace (levels 69-71)'),
 (543, 1.3, 0.85, 2.3, 1.3, 80, 1, 1.3, 'Hellfire Ramparts (levels 69-72)'),
@@ -562,9 +562,9 @@ INSERT INTO `dungeon_challenge_scale` (`map_id`, `trash_health`, `trash_damage`,
 (555, 1.25, 1.45, 1.2, 0.95, 80, 1.15, 1.6, 'Shadow Labyrinth (levels 69-71)'),
 (556, 1.3, 1.6, 1.8, 1.4, 80, 1.15, 1, 'Sethekk Halls (levels 69-72)'),
 (557, 1.35, 1.4, 1.5, 0.75, 80, 2.75, 1, 'Mana-Tombs (levels 70-72)'),
-(558, 1.3, 1.7, 1.4, 0.95, 80, 1.3, 1.2, 'Auchenai Crypts (levels 69-72)'),
+(558, 1.3, 2.4, 1.4, 0.95, 80, 1.3, 1.2, 'Auchenai Crypts (levels 69-72)'),
 (560, 1.3, 1.4, 1.85, 0.75, 80, 1.6, 1, 'Old Hillsbrad Foothills (levels 67-72)'),
-(585, 1.25, 1.7, 1, 1.15, 80, 1.05, 1, 'Magisters'' Terrace (levels 69-72)'),
+(585, 1.25, 2, 1, 1.15, 80, 1.05, 1, 'Magisters'' Terrace (levels 69-72)'),
 (33, 1.65, 1.75, 5.2, 1.9, 80, 4.65, 3, 'Shadowfang Keep (levels 18-21)'),
 (34, 1.65, 1.6, 10.65, 1.3, 80, 4.7, 5, 'The Stockade (levels 23-24)'),
 (36, 1.65, 2.1, 4.35, 1.8, 80, 4.7, 3.25, 'The Deadmines (levels 17-20)'),
@@ -583,7 +583,7 @@ INSERT INTO `dungeon_challenge_scale` (`map_id`, `trash_health`, `trash_damage`,
 (329, 1.65, 1.9, 2.6, 1.6, 80, 2.2, 2.5, 'Stratholme (levels 55-61)'),
 (349, 1.65, 1.7, 3.6, 1.6, 80, 3.35, 3.65, 'Maraudon (levels 42-47)'),
 (389, 1.65, 1.9, 5.95, 1.65, 80, 4.25, 3.85, 'Ragefire Chasm (levels 13-15)'),
-(429, 1.65, 2.1, 3.05, 1.65, 80, 1.6, 1.75, 'Dire Maul (levels 52-60)');
+(429, 1.65, 2.1, 3.05, 1.5, 80, 1.6, 1.75, 'Dire Maul (levels 52-60)');
 
 -- ----------------------------------------------------------------------------
 -- Old Hillsbrad: Erozion hands out the incendiary bombs only on the quest
