@@ -547,6 +547,8 @@ INSERT INTO `dungeon_challenge_door` (`map_id`, `gameobject_entry`, `comment`) V
 -- templates; spells already grow with the level lift, so melee has a factor of
 -- its own. A wing uses the row of its map. Tune with .dchallenge scale.
 -- ----------------------------------------------------------------------------
+-- Ten dungeons pull about twice as many enemies as a WotLK heroic (creatures within 15 yards); their trash damage is lowered
+-- by the square root of that: 36, 129, 229, 230, 289, 329, 349, 553, 555, 585.
 DELETE FROM `dungeon_challenge_scale` WHERE `map_id` IN (269, 540, 542, 543, 545, 546, 547, 552, 553, 554, 555, 556, 557, 558, 560, 585, 33, 34, 36, 43, 47, 48, 70, 90, 109, 129, 189, 209, 229, 230, 289, 329, 349, 389, 429);
 INSERT INTO `dungeon_challenge_scale` (`map_id`, `trash_health`, `trash_damage`, `boss_health`, `boss_damage`, `uplift_level`, `trash_melee`, `boss_melee`, `comment`) VALUES
 (269, 1.3, 2.4, 1.2, 0.75, 80, 1.15, 1.1, 'The Black Morass (levels 68-72)'),
@@ -557,31 +559,31 @@ INSERT INTO `dungeon_challenge_scale` (`map_id`, `trash_health`, `trash_damage`,
 (546, 1.3, 1.45, 2, 0.75, 80, 1.45, 1, 'The Underbog (levels 70-72)'),
 (547, 1.3, 1.05, 1.3, 0.8, 80, 1.3, 1, 'The Slave Pens (levels 70-80)'),
 (552, 1, 1.1, 1.2, 1.05, 80, 1.1, 1.4, 'The Arcatraz (levels 70-72)'),
-(553, 1.3, 1.15, 1.4, 0.95, 80, 1, 1, 'The Botanica (levels 70-72)'),
+(553, 1.3, 0.8, 1.4, 0.95, 80, 1, 1, 'The Botanica (levels 70-72)'),
 (554, 1.25, 1.1, 1.3, 1.15, 80, 1.1, 1.6, 'The Mechanar (levels 69-72)'),
-(555, 1.25, 1.45, 1.2, 0.95, 80, 1.15, 1.6, 'Shadow Labyrinth (levels 69-71)'),
+(555, 1.25, 1.05, 1.2, 0.95, 80, 1.15, 1.6, 'Shadow Labyrinth (levels 69-71)'),
 (556, 1.3, 1.6, 1.8, 1.4, 80, 1.15, 1, 'Sethekk Halls (levels 69-72)'),
 (557, 1.35, 1.4, 1.5, 0.75, 80, 2.75, 1, 'Mana-Tombs (levels 70-72)'),
 (558, 1.3, 2.4, 1.4, 0.95, 80, 1.3, 1.2, 'Auchenai Crypts (levels 69-72)'),
 (560, 1.3, 1.4, 1.85, 0.75, 80, 1.6, 1, 'Old Hillsbrad Foothills (levels 67-72)'),
-(585, 1.25, 2, 1, 1.15, 80, 1.05, 1, 'Magisters'' Terrace (levels 69-72)'),
+(585, 1.25, 1.25, 1, 1.15, 80, 1.05, 1, 'Magisters'' Terrace (levels 69-72)'),
 (33, 1.65, 1.75, 5.2, 1.9, 80, 4.65, 3, 'Shadowfang Keep (levels 18-21)'),
 (34, 1.65, 1.6, 10.65, 1.3, 80, 4.7, 5, 'The Stockade (levels 23-24)'),
-(36, 1.65, 2.1, 4.35, 1.8, 80, 4.7, 3.25, 'The Deadmines (levels 17-20)'),
+(36, 1.65, 1.75, 4.35, 1.8, 80, 4.7, 3.25, 'The Deadmines (levels 17-20)'),
 (43, 1.65, 1.85, 5.2, 0.95, 80, 4.7, 3.5, 'Wailing Caverns (levels 17-19)'),
 (47, 1.65, 1.7, 4.35, 1.9, 80, 4.6, 4.4, 'Razorfen Kraul (levels 24-27)'),
 (48, 1.65, 2, 4.35, 1.9, 80, 4.1, 4.95, 'Blackfathom Deeps (levels 22-23)'),
 (70, 1.65, 2, 5, 1.9, 80, 3.35, 2.95, 'Uldaman (levels 37-40)'),
 (90, 1.65, 2.1, 5.2, 1.9, 80, 4, 4.95, 'Gnomeregan (levels 24-27)'),
 (109, 1.65, 2.1, 5.2, 1.85, 80, 3.35, 3.2, 'Sunken Temple (levels 47-49)'),
-(129, 1.65, 1.75, 4.4, 1.25, 80, 4.65, 5, 'Razorfen Downs (levels 34-37)'),
+(129, 1.65, 1.25, 4.4, 1.25, 80, 4.65, 5, 'Razorfen Downs (levels 34-37)'),
 (189, 1.65, 1.75, 3.7, 1.55, 80, 4.2, 3.65, 'Scarlet Monastery (levels 30-39)'),
 (209, 1.65, 1.9, 4.25, 1.9, 80, 2.95, 3.55, 'Zul''Farrak (levels 30-46)'),
-(229, 1.65, 1.75, 2.75, 1.45, 80, 2.3, 2.5, 'Blackrock Spire (levels 54-62)'),
-(230, 1.65, 2.1, 4.35, 1.65, 80, 1.95, 2.3, 'Blackrock Depths (levels 48-60)'),
-(289, 1.65, 1.7, 2.9, 1.6, 80, 2.3, 2.5, 'Scholomance (levels 57-61)'),
-(329, 1.65, 1.9, 2.6, 1.6, 80, 2.2, 2.5, 'Stratholme (levels 55-61)'),
-(349, 1.65, 1.7, 3.6, 1.6, 80, 3.35, 3.65, 'Maraudon (levels 42-47)'),
+(229, 1.65, 1.25, 2.75, 1.45, 80, 2.3, 2.5, 'Blackrock Spire (levels 54-62)'),
+(230, 1.65, 1.5, 4.35, 1.65, 80, 1.95, 2.3, 'Blackrock Depths (levels 48-60)'),
+(289, 1.65, 1.1, 2.9, 1.6, 80, 2.3, 2.5, 'Scholomance (levels 57-61)'),
+(329, 1.65, 1.35, 2.6, 1.6, 80, 2.2, 2.5, 'Stratholme (levels 55-61)'),
+(349, 1.65, 1.2, 3.6, 1.6, 80, 3.35, 3.65, 'Maraudon (levels 42-47)'),
 (389, 1.65, 1.9, 5.95, 1.65, 80, 4.25, 3.85, 'Ragefire Chasm (levels 13-15)'),
 (429, 1.65, 2.1, 3.05, 1.5, 80, 1.6, 1.75, 'Dire Maul (levels 52-60)');
 
