@@ -12,6 +12,9 @@
 #include "CellImpl.h"
 #include "GridNotifiers.h"
 #include "Chat.h"
+#include "DetourNavMeshQuery.h"
+#include "MapDefines.h"
+#include "ModelIgnoreFlags.h"
 
 using namespace Acore::ChatCommands;
 
@@ -1635,6 +1638,7 @@ public:
             { "force",   HandleForce,   SEC_ADMINISTRATOR, Console::No  },
             { "start",   HandleStart,   SEC_ADMINISTRATOR, Console::No  },
             { "forget",  HandleForget,  SEC_ADMINISTRATOR, Console::No  },
+            { "way",     HandleWay,     SEC_ADMINISTRATOR, Console::No  },
         };
         static ChatCommandTable commandTable =
         {
@@ -1698,6 +1702,110 @@ public:
                 target->GetName(), target->GetEntry(), sDungeonChallengeMgr->IsChallengeBoss(target) ? "yes" : "no",
                 uint32(target->GetLevel()), data ? data->healthMultiplier : 1.0f, data ? data->extraDamageMultiplier : 1.0f,
                 target->GetMaxHealth(), data ? AffixNames(data->affixes) : "none");
+        }
+        return true;
+    }
+
+    // The walk from one point to another on the map's movement mesh: its corners,
+    // and whether it arrives.
+    static bool FindWay(dtNavMesh const* mesh, Position const& from, Position const& to, std::vector<Position>& corners)
+    {
+        static constexpr int MAX_POLYS = 4096;
+        corners.clear();
+        std::unique_ptr<dtNavMeshQuery, decltype(&dtFreeNavMeshQuery)> query(dtAllocNavMeshQuery(), &dtFreeNavMeshQuery);
+        if (!mesh || !query || dtStatusFailed(query->init(mesh, 65535)))
+            return false;
+
+        dtQueryFilter filter;
+        filter.setIncludeFlags(NAV_GROUND | NAV_WATER | NAV_GROUND_STEEP);
+        filter.setExcludeFlags(0);
+        float const extents[3] = { 5.0f, 8.0f, 5.0f };
+        float const start[3] = { from.GetPositionY(), from.GetPositionZ(), from.GetPositionX() };
+        float const end[3] = { to.GetPositionY(), to.GetPositionZ(), to.GetPositionX() };
+        dtPolyRef startRef = 0, endRef = 0;
+        float startPoint[3], endPoint[3];
+        if (dtStatusFailed(query->findNearestPoly(start, extents, &filter, &startRef, startPoint)) || !startRef
+            || dtStatusFailed(query->findNearestPoly(end, extents, &filter, &endRef, endPoint)) || !endRef)
+            return false;
+
+        std::vector<dtPolyRef> polys(MAX_POLYS);
+        int polyCount = 0;
+        if (dtStatusFailed(query->findPath(startRef, endRef, startPoint, endPoint, &filter, polys.data(), &polyCount, MAX_POLYS)) || !polyCount)
+            return false;
+
+        bool const arrives = polys[polyCount - 1] == endRef;
+        float last[3] = { endPoint[0], endPoint[1], endPoint[2] };
+        if (!arrives)
+            query->closestPointOnPoly(polys[polyCount - 1], endPoint, last, nullptr);
+
+        std::vector<float> points(MAX_POLYS * 3);
+        int pointCount = 0;
+        query->findStraightPath(startPoint, last, polys.data(), polyCount, points.data(), nullptr, nullptr, &pointCount, MAX_POLYS,
+            DT_STRAIGHTPATH_ALL_CROSSINGS);
+        for (int i = 0; i < pointCount; ++i)
+            corners.emplace_back(points[i * 3 + 2], points[i * 3], points[i * 3 + 1]);
+        return arrives;
+    }
+
+    // Walks from the start of the GM's run to every listed boss and names the
+    // closed doors in between and the bosses no walk reaches. It is a check for
+    // new dungeons: a door an earlier boss opens is listed as well.
+    static bool HandleWay(ChatHandler* handler)
+    {
+        Player* player = handler->GetSession()->GetPlayer();
+        Map* map = player->GetMap();
+        ChallengeRun* run = sDungeonChallengeMgr->GetChallengeRun(player->GetInstanceId());
+        DungeonInfo const* dungeon = run ? sDungeonChallengeMgr->GetDungeonInfo(run->dungeonId) : nullptr;
+        if (!dungeon || !map->IsDungeon())
+        {
+            handler->SendSysMessage("No Dungeon Challenge run in this instance.");
+            return true;
+        }
+
+        map->LoadAllGrids();
+        dtNavMesh const* mesh = map->GetMapCollisionData().GetMMapData().GetNavMesh();
+        Position const start(dungeon->entranceX, dungeon->entranceY, dungeon->entranceZ);
+        for (auto const& pair : map->GetCreatureBySpawnIdStore())
+        {
+            Creature* boss = pair.second;
+            uint8 const position = boss ? sDungeonChallengeMgr->GetListedBossPosition(run->dungeonId, boss->GetEntry()) : 0;
+            if (!position)
+                continue;
+
+            std::vector<Position> corners;
+            bool const arrives = FindWay(mesh, start, boss->GetHomePosition(), corners);
+            float length = 0.0f;
+            std::vector<GameObject*> doors;
+            for (std::size_t i = 1; i < corners.size(); ++i)
+            {
+                Position const& a = corners[i - 1];
+                Position const& b = corners[i];
+                length += a.GetExactDist(&b);
+                if (map->isInLineOfSight(a.GetPositionX(), a.GetPositionY(), a.GetPositionZ() + 1.5f,
+                    b.GetPositionX(), b.GetPositionY(), b.GetPositionZ() + 1.5f, player->GetPhaseMask(),
+                    LINEOFSIGHT_CHECK_GOBJECT_ALL, VMAP::ModelIgnoreFlags::Nothing))
+                    continue;
+
+                Position const middle((a.GetPositionX() + b.GetPositionX()) / 2, (a.GetPositionY() + b.GetPositionY()) / 2,
+                    (a.GetPositionZ() + b.GetPositionZ()) / 2);
+                GameObject* blocker = nullptr;
+                for (auto const& other : map->GetGameObjectBySpawnIdStore())
+                    if (GameObject* go = other.second; go && go->m_model && go->GetGoState() == GO_STATE_READY
+                        && (!blocker || go->GetExactDist(&middle) < blocker->GetExactDist(&middle)))
+                        blocker = go;
+                if (blocker && std::find(doors.begin(), doors.end(), blocker) == doors.end())
+                    doors.push_back(blocker);
+            }
+
+            std::string text;
+            for (GameObject* go : doors)
+                text += fmt::format("{}{} ({}) at {:.0f} {:.0f} {:.0f}", text.empty() ? "" : "; ", go->GetName(), go->GetEntry(),
+                    go->GetPositionX(), go->GetPositionY(), go->GetPositionZ());
+            Position const& stop = corners.empty() ? start : corners.back();
+            handler->PSendSysMessage("Way to {} {} ({}): {}, {:.0f} yd | closed: {}", position, boss->GetName(), boss->GetEntry(),
+                arrives ? "arrives" : fmt::format("stops {:.0f} yd short at {:.1f} {:.1f} {:.1f}", stop.GetExactDist(boss->GetHomePosition()),
+                    stop.GetPositionX(), stop.GetPositionY(), stop.GetPositionZ()),
+                length, text.empty() ? "nothing" : text);
         }
         return true;
     }
