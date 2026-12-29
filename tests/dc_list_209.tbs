@@ -1,7 +1,8 @@
 name    mod-dungeon-challenge: the boss list of Zul'Farrak (209) completes the run
 # Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
 # dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
-# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`.
+# and the count, not the way to the bosses: a creature that only an event brings in is summoned with `.npc add temp`
+# (its body goes at once, so the count at the end is its check).
 timeout 300s
 
 bot a warrior
@@ -75,8 +76,7 @@ pick b5 creature:7796 near gm
 require b5 exists
 do gm target b5
 as gm .die
-waitfor b5 dead timeout 5s
-wait 1s
+wait 2s
 
 log place 6 - Shadowpriest Sezz'ziz (7275), brought in by its event: a summon stands in for it
 as gm .npc add temp 7275
@@ -85,8 +85,7 @@ pick b6 creature:7275 near gm
 require b6 exists
 do gm target b6
 as gm .die
-waitfor b6 dead timeout 5s
-wait 1s
+wait 2s
 
 log the run ended cleared with every place credited once
 as gm .dchallenge status
