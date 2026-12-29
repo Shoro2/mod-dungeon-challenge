@@ -341,7 +341,7 @@ local function BuildRow(index)
     row.star:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
 
     row.name = NewText(row, "GameFontNormal", 46, 8, 148)
-    row.info = NewText(row, "GameFontHighlightSmall", 46, 25, 148)
+    row.info = NewText(row, "GameFontHighlightSmall", 46, 25, 146)
     row.best = NewText(row, "GameFontNormal", ROW_W - 48, 8, 42, "RIGHT")
     row.bestLabel = NewText(row, "GameFontDisableSmall", ROW_W - 48, 25, 42, "RIGHT")
 
@@ -371,8 +371,7 @@ local function RefreshRows()
             -- a wing shows its map above and its own name below
             local map, wing = d.name:match("^(.-): (.+)$")
             row.name:SetText(map or d.name)
-            row.info:SetText((wing or BossCount(d.bossCount))
-                .. "  \194\183  " .. d.timer .. " min")
+            row.info:SetText((wing or BossCount(d.bossCount)) .. " \194\183 " .. d.timer .. " min")
             local inTime, atAll = BestInTime(d.id), BestAtAll(d.id)
             if inTime > 0 then
                 row.best:SetText(DifficultyColorHex(inTime) .. inTime .. "|r")
@@ -604,16 +603,18 @@ local endBossText = NewText(ChallengePage, "GameFontDisableSmall", 80, 279, INNE
 local BOSS_TOP, BOSS_STEP = 294, 14
 local bossTexts = {}
 local afterBosses = PageLine(368)
-local rewardText = NewText(ChallengePage, "GameFontHighlightSmall", PAD, 375, INNER_W)
-local ruleText = NewText(ChallengePage, "GameFontDisableSmall", PAD, 389, INNER_W)
-local heroicText = NewText(ChallengePage, "GameFontHighlightSmall", PAD, 404)
+local rewardHead = NewText(ChallengePage, "GameFontNormal", PAD, 375)
+rewardHead:SetText("Reward")
+local ruleText = NewText(ChallengePage, "GameFontDisableSmall", 80, 377, INNER_W - 68, "RIGHT")
+local rewardText = NewText(ChallengePage, "GameFontHighlightSmall", PAD, 392, INNER_W)
+local heroicText = NewText(ChallengePage, "GameFontHighlightSmall", PAD, 408)
 heroicText:SetWidth(INNER_W)
 heroicText:SetTextColor(1, 0.6, 0.3)
 heroicText:SetText("Runs in its heroic version: level 1 is as hard as that, made for groups around Paragon 100.")
 
-local groupText = NewText(ChallengePage, "GameFontDisableSmall", PAD, 440, 70)
-local startButton = FLUI.Button(ChallengePage, "Start", 190, 26, "DCStartButton")
-startButton:SetPoint("TOPLEFT", 84, -430)
+local groupText = NewText(ChallengePage, "GameFontDisableSmall", PAD, 440, 84)
+local startButton = FLUI.Button(ChallengePage, "Start", 180, 26, "DCStartButton")
+startButton:SetPoint("TOPLEFT", 98, -430)
 
 local function LevelOf(dungeon)
     local level = chosenLevel[dungeon.id] or (BestInTime(dungeon.id) + 1)
@@ -678,7 +679,7 @@ local function RefreshLevel()
         if level >= r[1] and level <= r[2] then table.insert(parts, string.format("%dx %s", r[3] * 2, r[4])) end
     end
     if config.paragonXP > 0 then table.insert(parts, string.format("%d Paragon XP", config.paragonXP * level * 2)) end
-    rewardText:SetText("In time: " .. table.concat(parts, ", "))
+    rewardText:SetText(table.concat(parts, ", "))
     RefreshStart()
 end
 
@@ -730,8 +731,8 @@ local function RefreshChallenge()
     for i, name in ipairs(d.bosses) do
         local fs = bossTexts[i]
         if not fs then
-            fs = NewText(ChallengePage, "GameFontHighlightSmall", PAD + ((i - 1) % 2) * 153,
-                BOSS_TOP + math.floor((i - 1) / 2) * BOSS_STEP, 149)
+            fs = NewText(ChallengePage, "GameFontHighlightSmall", PAD + ((i - 1) % 2) * 158,
+                BOSS_TOP + math.floor((i - 1) / 2) * BOSS_STEP, i % 2 == 1 and 156 or INNER_W - 158)
             bossTexts[i] = fs
         end
         fs:SetText(i == d.endBoss and "|cffffd100" .. name .. "|r" or name)
@@ -739,15 +740,16 @@ local function RefreshChallenge()
         n = i
     end
     for i = n + 1, #bossTexts do bossTexts[i]:Hide() end
-    endBossText:SetText(n == 0 and BossCount(d.bossCount) or "in any order")
+    endBossText:SetText(n == 0 and BossCount(d.bossCount) or n > 1 and "in any order" or "")
 
     -- the lines below follow the length of the list
     local y = BOSS_TOP + math.max(1, math.ceil(n / 2)) * BOSS_STEP + 5
     afterBosses:SetPoint("TOPLEFT", PAD, -y)
-    rewardText:SetPoint("TOPLEFT", PAD, -(y + 7))
-    ruleText:SetPoint("TOPLEFT", PAD, -(y + 21))
-    heroicText:SetPoint("TOPLEFT", PAD, -(y + 36))
-    ruleText:SetText(string.format("After the time limit half of it. Every death costs %d seconds.", config.deathPenalty))
+    rewardHead:SetPoint("TOPLEFT", PAD, -(y + 7))
+    ruleText:SetPoint("TOPLEFT", 80, -(y + 9))
+    rewardText:SetPoint("TOPLEFT", PAD, -(y + 24))
+    heroicText:SetPoint("TOPLEFT", PAD, -(y + 40))
+    ruleText:SetText(string.format("half if late  \194\183  a death costs %d s", config.deathPenalty))
     if d.heroicVersion then heroicText:Show() else heroicText:Hide() end
     RefreshLevel()
 end
