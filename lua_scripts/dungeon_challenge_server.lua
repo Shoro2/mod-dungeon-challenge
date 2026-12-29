@@ -567,10 +567,18 @@ ServerHandlers.StartChallenge = function(player, dungeonId, difficulty)
     for _, member in ipairs(members) do
         local low = member:GetGUIDLow()
         local previous = trackedRuns[low]
-        if startingPlayers[low] or not member:IsAlive() or member:IsInCombat()
+        local obstacle
+        if not member:IsAlive() then
+            obstacle = " is dead."
+        elseif member:IsInCombat() then
+            obstacle = " is in combat."
+        elseif startingPlayers[low]
             or (previous and (previous.state == "running" or previous.state == "pending"))
             or CharDBQuery(string.format("SELECT player_guid FROM dungeon_challenge_pending WHERE player_guid=%d", low)) then
-            return Refuse(player, member:GetName() .. " is not ready for a new run (dead, in combat or in a run).")
+            obstacle = " is still in a challenge."
+        end
+        if obstacle then
+            return Refuse(player, member:GetName() .. obstacle)
         end
         local home = member:GetHomebind()
         if member:GetMapId() == mapId then

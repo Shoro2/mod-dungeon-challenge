@@ -295,7 +295,7 @@ CounterFrame:SetScript("OnDragStop", CounterFrame.StopMovingOrSizing)
 CounterFrame:SetFrameStrata("HIGH")
 CounterFrame:Hide()
 
-KeepPosition(CounterFrame, "TOP", 0, -35)
+KeepPosition(CounterFrame, "TOP", 0, -45)
 
 -- Line 1: currently pulled mobs
 local cntPulled = CounterFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
