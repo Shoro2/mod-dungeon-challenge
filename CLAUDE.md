@@ -391,8 +391,9 @@ instance; a fresh Start still unbinds and starts anew.
 Commands (`.dchallenge`): `affixes [level]` (players), `status` (GM: run,
 affixes, factors, last boss fight, the selected creature's level/boss/factors),
 `reload`, `scale`, `week` (pin a rotation week, 0 = real), `force <11-13>`,
-`start <map> <level>`, `forget` (drop the run from memory, keep its row) - the
-last five are admin tools for tests and tuning. Lua mirrors: `WEEKLY_AFFIX_COUNT`
+`start <map> <level>`, `forget` (drop the run from memory, keep its row), `way`
+(mesh walk from the start to every listed boss: closed doors, unreachable
+bosses; run it for every new dungeon) - the last six are admin tools for tests and tuning. Lua mirrors: `WEEKLY_AFFIX_COUNT`
 and the rotation wheel in `dungeon_challenge_server.lua` (the UI lists only this
 week's affixes; a pinned week reaches C++ runs, not the UI).
 

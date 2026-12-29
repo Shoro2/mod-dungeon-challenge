@@ -126,7 +126,8 @@ gameobject 500002, opens the same window inside a dungeon):
 - **Mob Counters**: A top-center HUD shows **"Mobs pulled"** (hostile mobs
   currently in combat near the party — respawn copies, Lil' Bro splits and
   boss adds included) and **"Total mob spawns left: y/x"** (alive / all
-  regular mob spawns of the instance). Toggle with `/dc counters`, drag to
+  regular mob spawns of the instance; not on a wing, whose map holds the
+  other wings' mobs as well). Toggle with `/dc counters`, drag to
   reposition.
 - **Cancel**: The run can be abandoned via the NPC or by the group leader
 
@@ -193,6 +194,8 @@ Via the NPC:
 - `.dchallenge affixes [level]` (everyone): this week's affix rotation.
 - `.dchallenge status` (GM): the run of your instance and the selected creature's scaling.
 - `.dchallenge reload`, `scale`, `week`, `force`, `start`, `forget` (administrator): reload the tuning tables, set live factors, pin a rotation week, fire a run affix now, start a run, drop the run from memory as a restart does.
+- `.dchallenge way` (administrator): walks the movement mesh from the start of your run to every boss of the list and names
+  closed doors on the way and bosses no walk reaches. A door that an earlier boss opens is listed too.
 - In game, `/dc` toggles the window, `/dc tracker` the run tracker and `/dc counters` the mob counters.
 
 ## Difficulty Scaling
