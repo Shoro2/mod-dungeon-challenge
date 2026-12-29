@@ -18,7 +18,7 @@ do a gossip stone
 expect output has "Start Dungeon Challenge"
 do a select 0
 expect output has "Utgarde Keep"
-do a select 14
+do a select 13
 expect output has "Level 100"
 do a select 25
 expect output has "Utgarde Keep"

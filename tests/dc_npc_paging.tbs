@@ -2,7 +2,7 @@ name    mod-dungeon-challenge: the NPC's dungeon lists page instead of passing t
 # Server-side test bot run (mod-fl-testbots), T1. A gossip menu holds at most 32 options and the core ASSERTs past
 # that (a worldserver crash). The Dungeon Challenge NPC (500000) lists 20 dungeons per page with
 # "Next page >>" / "<< Previous page", by category and name: Utgarde Keep (Wrath) is on page 1, Old Hillsbrad (Burning
-# Crusade) on page 2, FL: Yelma (Forgotten Land) on page 4.
+# Crusade) on page 2, Yelma (Forgotten Land) on page 4.
 timeout 120s
 
 bot a warrior
@@ -20,7 +20,7 @@ expect output has "Start Dungeon Challenge"
 do a select 0
 expect output has "Utgarde Keep"
 expect output has "Next page >>"
-expect output lacks "FL: Yelma"
+expect output lacks "Yelma"
 expect output lacks "option 23:"
 
 log 2 - page 2 holds the next 20 and both page options
@@ -38,18 +38,18 @@ log 4 - the leaderboard and records lists page the same way
 do a gossip stone
 do a select 1
 expect output has "Next page >>"
-expect output lacks "FL: Yelma"
+expect output lacks "Yelma"
 do a select 20
 do a select 21
 do a select 21
-expect output has "FL: Yelma"
+expect output has "Yelma"
 do a gossip stone
 do a select 3
 expect output has "Next page >>"
 do a select 20
 do a select 21
 do a select 21
-expect output has "FL: Yelma"
+expect output has "Yelma"
 
 cleanup
 place 727 13288.5 11776.2 -31.5
