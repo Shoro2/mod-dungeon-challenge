@@ -2,6 +2,7 @@
 #include "ParagonUtils.h"
 #include "Log.h"
 #include "World.h"
+#include "WorldConfig.h"
 #include "Group.h"
 #include "InstanceSaveMgr.h"
 #include "MapMgr.h"
