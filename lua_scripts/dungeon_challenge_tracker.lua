@@ -31,6 +31,17 @@ end
 
 local DifficultyColorHex = DC_Run.LevelColor
 
+-- Saves a HUD frame's position per character. AIO puts a frame that was never
+-- moved in the centre of the screen, so such a frame goes back to its place.
+local function KeepPosition(frame, point, x, y)
+    AIO.SavePosition(frame, true)
+    local at, _, _, atX, atY = frame:GetPoint()
+    if at == "CENTER" and math.abs(atX) < 1 and math.abs(atY) < 1 then
+        frame:ClearAllPoints()
+        frame:SetPoint(point, UIParent, point, x, y)
+    end
+end
+
 -- ============================================================================
 -- Active Run Tracker Frame
 -- ============================================================================
@@ -51,7 +62,6 @@ local TRK_INNER = TRACKER_W - 2 * TRK_PAD
 local TrackerFrame = FLUI.Hud("DCTrackerFrame")
 TrackerFrame:SetWidth(TRACKER_W)
 TrackerFrame:SetHeight(180)
-TrackerFrame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -180)
 TrackerFrame:SetMovable(true)
 TrackerFrame:EnableMouse(true)
 TrackerFrame:RegisterForDrag("LeftButton")
@@ -60,7 +70,7 @@ TrackerFrame:SetScript("OnDragStop", TrackerFrame.StopMovingOrSizing)
 TrackerFrame:SetFrameStrata("HIGH")
 TrackerFrame:Hide()
 
-AIO.SavePosition(TrackerFrame, true)
+KeepPosition(TrackerFrame, "TOPRIGHT", -20, -180)
 
 -- Close button
 local trkClose = CreateFrame("Button", nil, TrackerFrame, "UIPanelCloseButton")
@@ -153,7 +163,8 @@ local function UpdateTrackerDisplay()
         diffHex, run.difficulty, run.dungeonName))
 
     -- Affixes
-    trkAffixes:SetText("|cffff8000" .. run.affixString .. "|r")
+    trkAffixes:SetText(run.affixString == "None" and "|cff888888No affixes|r"
+        or "|cffff8000" .. run.affixString .. "|r")
 
     -- Timer color
     local timerColor
@@ -222,11 +233,9 @@ local function UpdateTrackerDisplay()
         trkDeaths:SetText("|cff00ff000 deaths|r")
     end
 
-    -- Adjust frame height dynamically
-    -- Base: pad(8) + title(16) + affixes(12) + sep(7) + timer(18) + thresh(14) + sep(7) + sep(7) + deaths(14) + pad(8)
-    local bossHeight = run.totalBosses * 14
-    local height = 8 + 16 + 12 + 7 + 18 + 14 + 7 + bossHeight + 7 + 14 + 8
-    TrackerFrame:SetHeight(height)
+    -- The frame ends below its last line
+    local top, bottom = TrackerFrame:GetTop(), trkDeaths:GetBottom()
+    if top and bottom then TrackerFrame:SetHeight(top - bottom + TRK_PAD) end
 end
 
 -- OnUpdate: tick tracker display
@@ -278,7 +287,6 @@ local COUNTER_W = 240
 local CounterFrame = FLUI.Hud("DCCounterFrame")
 CounterFrame:SetWidth(COUNTER_W)
 CounterFrame:SetHeight(46)
-CounterFrame:SetPoint("TOP", UIParent, "TOP", 0, -35)
 CounterFrame:SetMovable(true)
 CounterFrame:EnableMouse(true)
 CounterFrame:RegisterForDrag("LeftButton")
@@ -287,7 +295,7 @@ CounterFrame:SetScript("OnDragStop", CounterFrame.StopMovingOrSizing)
 CounterFrame:SetFrameStrata("HIGH")
 CounterFrame:Hide()
 
-AIO.SavePosition(CounterFrame, true)
+KeepPosition(CounterFrame, "TOP", 0, -35)
 
 -- Line 1: currently pulled mobs
 local cntPulled = CounterFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
