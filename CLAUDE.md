@@ -8,7 +8,9 @@
 
 Technical documentation for AI assistants working on this module.
 
-## Private lifecycle candidate (2026-10-05, unbuilt)
+## Fresh start of a run (2026-10-05; live on the host since HOST9, 2026-10-08, MIG-082, `e920046`)
+
+The text below was written before the build; "candidate" means the code that is live now.
 
 Branch `claude/dc-fresh-reentry-20261005` starts at accepted snapshot/doc ref100b.
 Only server Lua and `DungeonChallengeScripts.cpp` change product behavior. Start
@@ -236,6 +238,8 @@ Client detects end-of-run → AIO RequestRunEnd → Lua ShowRunSummary (splits +
 | `DungeonChallenge.DeathEndsRunMode` | 0 | 0 = wipe ends run, 1 = any death. |
 | `DungeonChallenge.FallbackSeconds` | 40 | Server safety teleport-home/reset if the client add-on is absent (must be > SummarySeconds) |
 
+Keys added since 2026-10-16 (run credit, summons, Mythic+ round 2, start doors): `README.md` and `conf/*.conf.dist`.
+
 ## Scaling Formulas
 
 ```
@@ -418,7 +422,9 @@ The NPC's dungeon lists (start, leaderboard, records) page at 20 dungeons
 9. **AIO Dependency**: Requires AIO framework (AIO.lua + dependencies) in server `lua_scripts/` folder
 
 
-## Snapshot qualification (2026-10-05, isolated candidate4112)
+## Snapshot names (2026-10-05; live on the host since HOST8, 2026-10-08, MIG-081)
+
+The record of the test before the release:
 
 Exact boss/player-name escaping was locally accepted: full TU MSVC syntax, direct
 native MySQL utf8mb4 four-case quote/plain proof, incremental linked worldserver,
