@@ -1717,7 +1717,7 @@ public:
             return false;
 
         dtQueryFilter filter;
-        filter.setIncludeFlags(NAV_GROUND | NAV_WATER | NAV_GROUND_STEEP);
+        filter.setIncludeFlags(NAV_GROUND | NAV_MAGMA | NAV_WATER | NAV_GROUND_STEEP);
         filter.setExcludeFlags(0);
         float const extents[3] = { 5.0f, 8.0f, 5.0f };
         float const start[3] = { from.GetPositionY(), from.GetPositionZ(), from.GetPositionX() };

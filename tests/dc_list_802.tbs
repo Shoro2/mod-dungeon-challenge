@@ -1,0 +1,82 @@
+name    mod-dungeon-challenge: the boss list of Crescent Grove (802) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 802 1
+expect output has "starting"
+waitfor gm map 802 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 802 level 1"
+expect output has "bosses 0/5"
+do gm target gm
+as gm .instance listbinds
+# the heroic version (difficulty 1) is the challenge's level 1
+expect output has "diff: 1"
+
+log place 1 - Grovetender Engryss (930036)
+do gm goto 261.6 -148.2 276.8
+wait 2s
+pick b1 creature:930036 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Keeper Ranathos (930038)
+do gm goto 122.6 67.9 230.9
+wait 2s
+pick b2 creature:930038 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - High Priestess A'lathea (930037)
+do gm goto -308.9 -307.7 296.4
+wait 2s
+pick b3 creature:930037 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Fenektis the Deceiver (930040)
+do gm goto -510.1 62.3 329.2
+wait 2s
+pick b4 creature:930040 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 5 - Master Raxxieth (930039)
+do gm goto -659.3 -390.5 352.9
+wait 2s
+pick b5 creature:930039 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 5/5"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

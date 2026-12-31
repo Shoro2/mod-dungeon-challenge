@@ -1,0 +1,146 @@
+name    mod-dungeon-challenge: the boss list of Dragonmaw Retreat (816) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 816 1
+expect output has "starting"
+waitfor gm map 816 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 816 level 1"
+expect output has "bosses 0/10"
+do gm target gm
+as gm .instance listbinds
+# the heroic version (difficulty 1) is the challenge's level 1
+expect output has "diff: 1"
+
+log place 1 - Gowlfang & Bogpaw Truthsay (930687)
+do gm goto -5965.0 -3626.3 326.1
+wait 2s
+pick b1 creature:930687 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+as gm .dchallenge status
+expect output has "bosses 0/10"
+
+log place 1 - of the same encounter (930686)
+do gm goto -5966.2 -3622.8 326.1
+wait 2s
+pick b2 creature:930686 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+as gm .dchallenge status
+expect output has "bosses 1/10"
+
+log place 2 - Cavernweb Broodmother (930688)
+do gm goto -6074.1 -3977.0 73.1
+wait 2s
+pick b3 creature:930688 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 3 - Web Master Torkon (930689)
+do gm goto -6292.2 -4069.2 73.1
+wait 2s
+pick b4 creature:930689 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 4 - Slagfist Destroyer (930690)
+do gm goto -6539.2 -4206.3 232.3
+wait 2s
+pick b5 creature:930690 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log place 5 - Halgan Redbrand (930691)
+do gm goto -6594.9 -3991.2 217.5
+wait 2s
+pick b6 creature:930691 near gm
+require b6 exists
+do gm target b6
+as gm .die
+waitfor b6 dead timeout 5s
+wait 1s
+
+log place 6 - Overlord Blackheart (930692)
+do gm goto -6305.7 -4316.2 266.7
+wait 2s
+pick b7 creature:930692 near gm
+require b7 exists
+do gm target b7
+as gm .die
+waitfor b7 dead timeout 5s
+wait 1s
+
+log place 7 - Garlok Flamekeeper (930693)
+do gm goto -6293.6 -4095.6 265.3
+wait 2s
+pick b8 creature:930693 near gm
+require b8 exists
+do gm target b8
+as gm .die
+waitfor b8 dead timeout 5s
+wait 1s
+
+log place 8 - Elder Hollowblood (930673)
+do gm goto -6170.3 -4354.0 266.7
+wait 2s
+pick b9 creature:930673 near gm
+require b9 exists
+do gm target b9
+as gm .die
+waitfor b9 dead timeout 5s
+wait 1s
+
+log place 9 - Searistrasz (930694)
+do gm goto -5981.2 -4207.5 323.2
+wait 2s
+pick b10 creature:930694 near gm
+require b10 exists
+do gm target b10
+as gm .die
+waitfor b10 dead timeout 5s
+wait 1s
+
+log place 10 - Zuluhed the Whacked (930672)
+do gm goto -6104.2 -4102.8 325.2
+wait 2s
+pick b11 creature:930672 near gm
+require b11 exists
+do gm target b11
+as gm .die
+waitfor b11 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 10/10"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

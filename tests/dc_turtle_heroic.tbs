@@ -1,7 +1,7 @@
 name    mod-dungeon-challenge: a Turtle dungeon with a heroic version of its own (Gilneas City)
 # Server-side test bot run (mod-fl-testbots), T1. Gilneas City has a heroic version (world_tier_zone, map 815 difficulty 1, needs
 # WorldTier.Enable = 1): a run starts on it, and the uplift leaves its creatures alone. At challenge level 10 (health x1.5)
-# Packmaster Ragetooth (11 million in the heroic version) has 16.4 million at level 82; lifted twice he would have far more.
+# Packmaster Ragetooth (9.3 million in the heroic version) has about 14 million at level 82; lifted twice he would have far more.
 timeout 180s
 
 bot a warrior
@@ -20,8 +20,8 @@ do gm goto -1284 2225 184.2
 wait 2s
 pick rage creature:930126 near gm
 require rage exists
-expect rage maxhealth > 16000000
-expect rage maxhealth < 17000000
+expect rage maxhealth > 13000000
+expect rage maxhealth < 15000000
 do gm target rage
 as gm .worldtier creature
 expect output has "level 82"

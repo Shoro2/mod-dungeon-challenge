@@ -1,0 +1,159 @@
+name    mod-dungeon-challenge: challenge level 1 of the five last Turtle dungeons is their heroic version
+# Server-side test bot run (mod-fl-testbots), T1. A run on level 1 starts on the raised version (mod-turtle-content,
+# world_tier_creature): the end boss has its level 82 and its health, and the challenge adds nothing (factors 1.00).
+# The bounds are the heroic health in 07-heroic-instances.md x 0.85, give or take a tenth. Five instances: the bots'
+# hourly limit must be free (AccountInstancesPerHour).
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+# a piece of the heroic loot: Shards of the Heroic World. mod-auto-loot picks up what lies within ten yards and needs free slots
+do gm destroy 1300000
+
+log 816 - Zuluhed the Whacked
+as gm .dchallenge start 816 1
+waitfor gm map 816 timeout 20s
+wait 2s
+do gm goto -6104 -4110 325.5
+wait 2s
+pick b816 creature:930672 near gm
+require b816 exists
+expect b816 maxhealth > 15300000
+expect b816 maxhealth < 18700000
+do gm target b816
+as gm .worldtier creature
+expect output has "level 82"
+as gm .dchallenge status
+expect output has "boss yes"
+expect output has "health factor 1.00 | damage factor 1.00"
+do gm target b816
+as gm .damage 40000000
+waitfor b816 dead timeout 5s
+do gm approach b816 2
+wait 2s
+expect gm item 1300000 > 0
+do gm destroy 1300000
+place 727 13288.5 11776.2 -31.5
+wait 3s
+place 727 13288.5 11776.2 -31.5
+wait 1s
+
+log 10818 - Chieftain Stormsong
+as gm .dchallenge start 10818 1
+waitfor gm map 818 timeout 20s
+wait 2s
+do gm goto -6068 -4153.2 218.1
+wait 2s
+pick b10818 creature:930620 near gm
+require b10818 exists
+expect b10818 maxhealth > 9100000
+expect b10818 maxhealth < 11200000
+do gm target b10818
+as gm .worldtier creature
+expect output has "level 82"
+as gm .dchallenge status
+expect output has "boss yes"
+expect output has "health factor 1.00 | damage factor 1.00"
+do gm target b10818
+as gm .damage 40000000
+waitfor b10818 dead timeout 5s
+do gm approach b10818 2
+wait 2s
+expect gm item 1300000 > 0
+do gm destroy 1300000
+place 727 13288.5 11776.2 -31.5
+wait 3s
+place 727 13288.5 11776.2 -31.5
+wait 1s
+
+log 820 - Chieftain Shalk Blackwind
+as gm .dchallenge start 820 1
+waitfor gm map 820 timeout 20s
+wait 2s
+do gm goto -7511.3 -3797.6 285.5
+wait 2s
+pick b820 creature:930744 near gm
+require b820 exists
+expect b820 maxhealth > 16000000
+expect b820 maxhealth < 19700000
+do gm target b820
+as gm .worldtier creature
+expect output has "level 82"
+as gm .dchallenge status
+expect output has "boss yes"
+expect output has "health factor 1.00 | damage factor 1.00"
+do gm target b820
+as gm .damage 40000000
+waitfor b820 dead timeout 5s
+do gm approach b820 2
+wait 2s
+expect gm item 1300000 > 0
+do gm destroy 1300000
+place 727 13288.5 11776.2 -31.5
+wait 3s
+place 727 13288.5 11776.2 -31.5
+wait 1s
+
+log 822 - Hailar the Frigid
+as gm .dchallenge start 822 1
+waitfor gm map 822 timeout 20s
+wait 2s
+do gm goto -8019.1 -3462.6 188
+wait 2s
+pick b822 creature:930758 near gm
+require b822 exists
+expect b822 maxhealth > 13000000
+expect b822 maxhealth < 15900000
+do gm target b822
+as gm .worldtier creature
+expect output has "level 82"
+as gm .dchallenge status
+expect output has "boss yes"
+expect output has "health factor 1.00 | damage factor 1.00"
+do gm target b822
+as gm .damage 40000000
+waitfor b822 dead timeout 5s
+do gm approach b822 2
+wait 2s
+expect gm item 1300000 > 0
+do gm destroy 1300000
+place 727 13288.5 11776.2 -31.5
+wait 3s
+place 727 13288.5 11776.2 -31.5
+wait 1s
+
+log 828 - Antnormi
+as gm .dchallenge start 828 1
+waitfor gm map 828 timeout 20s
+wait 2s
+do gm goto -2026.9 7121.7 23.1
+wait 2s
+pick b828 creature:930580 near gm
+require b828 exists
+expect b828 maxhealth > 12200000
+expect b828 maxhealth < 15000000
+do gm target b828
+as gm .worldtier creature
+expect output has "level 82"
+as gm .dchallenge status
+expect output has "boss yes"
+expect output has "health factor 1.00 | damage factor 1.00"
+do gm target b828
+as gm .damage 40000000
+waitfor b828 dead timeout 5s
+do gm approach b828 2
+wait 2s
+expect gm item 1300000 > 0
+do gm destroy 1300000
+place 727 13288.5 11776.2 -31.5
+wait 3s
+place 727 13288.5 11776.2 -31.5
+wait 1s
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

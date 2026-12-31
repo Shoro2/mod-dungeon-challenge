@@ -1,0 +1,82 @@
+name    mod-dungeon-challenge: the boss list of Stormwrought Ruins: Castle (10818) completes the run
+# Server-side test bot run (mod-fl-testbots), T1. The director kills every creature of the dungeon's list in
+# dungeon_challenge_boss with `.die`; the run must end cleared with every place credited once. It checks ids, places
+# and the count, not the way to the bosses.
+timeout 300s
+
+bot a warrior
+group party
+
+place 727 13288.5 11776.2 -31.5
+require a alive
+as gm .cheat god on
+as gm .dchallenge start 10818 1
+expect output has "starting"
+waitfor gm map 818 timeout 20s
+wait 2s
+as gm .dchallenge status
+require output has "dungeon 10818 level 1"
+expect output has "bosses 0/5"
+do gm target gm
+as gm .instance listbinds
+# the heroic version (difficulty 1) is the challenge's level 1
+expect output has "diff: 1"
+
+log place 1 - Dagar the Glutton (930616)
+do gm goto -5792.1 -4365.9 235.4
+wait 2s
+pick b1 creature:930616 near gm
+require b1 exists
+do gm target b1
+as gm .die
+waitfor b1 dead timeout 5s
+wait 1s
+
+log place 2 - Oronok Torn-Heart (930617)
+do gm goto -5787.1 -4260.2 235.8
+wait 2s
+pick b2 creature:930617 near gm
+require b2 exists
+do gm target b2
+as gm .die
+waitfor b2 dead timeout 5s
+wait 1s
+
+log place 3 - Librarian Theodorus (930621)
+do gm goto -5909.9 -4303.5 250.3
+wait 2s
+pick b3 creature:930621 near gm
+require b3 exists
+do gm target b3
+as gm .die
+waitfor b3 dead timeout 5s
+wait 1s
+
+log place 4 - Duke Balor the IV (930618)
+do gm goto -5993.2 -4363.0 238.5
+wait 2s
+pick b4 creature:930618 near gm
+require b4 exists
+do gm target b4
+as gm .die
+waitfor b4 dead timeout 5s
+wait 1s
+
+log place 5 - Chieftain Stormsong (930620)
+do gm goto -6068.0 -4153.2 218.1
+wait 2s
+pick b5 creature:930620 near gm
+require b5 exists
+do gm target b5
+as gm .die
+waitfor b5 dead timeout 5s
+wait 1s
+
+log the run ended cleared with every place credited once
+as gm .dchallenge status
+expect output has "bosses 5/5"
+expect output has "state 7"
+
+cleanup
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5
