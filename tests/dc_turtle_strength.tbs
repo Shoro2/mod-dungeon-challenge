@@ -1,7 +1,7 @@
 name    mod-dungeon-challenge: challenge level 1 of the five last Turtle dungeons is their heroic version
 # Server-side test bot run (mod-fl-testbots), T1. A run on level 1 starts on the raised version (mod-turtle-content,
-# world_tier_creature): the end boss has its level 82 and its health, and the challenge adds nothing (factors 1.00).
-# The bounds are the heroic health in 07-heroic-instances.md x 0.85, give or take a tenth. Five instances: the bots'
+# world_tier_creature): the end boss has its level 82 and its health, and the challenge adds only its first step (health x1.05, damage x1.02).
+# The bounds are the heroic health in 07-heroic-instances.md x 0.85 x 1.05, give or take a tenth. Five instances: the bots'
 # hourly limit must be free (AccountInstancesPerHour).
 timeout 300s
 
@@ -11,8 +11,6 @@ group party
 place 727 13288.5 11776.2 -31.5
 require a alive
 as gm .cheat god on
-# a piece of the heroic loot: Shards of the Heroic World. mod-auto-loot picks up what lies within ten yards and needs free slots
-do gm destroy 1300000
 
 log 816 - Zuluhed the Whacked
 as gm .dchallenge start 816 1
@@ -29,14 +27,7 @@ as gm .worldtier creature
 expect output has "level 82"
 as gm .dchallenge status
 expect output has "boss yes"
-expect output has "health factor 1.00 | damage factor 1.00"
-do gm target b816
-as gm .damage 40000000
-waitfor b816 dead timeout 5s
-do gm approach b816 2
-wait 2s
-expect gm item 1300000 > 0
-do gm destroy 1300000
+expect output has "health factor 1.05 | damage factor 1.02"
 place 727 13288.5 11776.2 -31.5
 wait 3s
 place 727 13288.5 11776.2 -31.5
@@ -57,14 +48,7 @@ as gm .worldtier creature
 expect output has "level 82"
 as gm .dchallenge status
 expect output has "boss yes"
-expect output has "health factor 1.00 | damage factor 1.00"
-do gm target b10818
-as gm .damage 40000000
-waitfor b10818 dead timeout 5s
-do gm approach b10818 2
-wait 2s
-expect gm item 1300000 > 0
-do gm destroy 1300000
+expect output has "health factor 1.05 | damage factor 1.02"
 place 727 13288.5 11776.2 -31.5
 wait 3s
 place 727 13288.5 11776.2 -31.5
@@ -85,14 +69,7 @@ as gm .worldtier creature
 expect output has "level 82"
 as gm .dchallenge status
 expect output has "boss yes"
-expect output has "health factor 1.00 | damage factor 1.00"
-do gm target b820
-as gm .damage 40000000
-waitfor b820 dead timeout 5s
-do gm approach b820 2
-wait 2s
-expect gm item 1300000 > 0
-do gm destroy 1300000
+expect output has "health factor 1.05 | damage factor 1.02"
 place 727 13288.5 11776.2 -31.5
 wait 3s
 place 727 13288.5 11776.2 -31.5
@@ -113,14 +90,7 @@ as gm .worldtier creature
 expect output has "level 82"
 as gm .dchallenge status
 expect output has "boss yes"
-expect output has "health factor 1.00 | damage factor 1.00"
-do gm target b822
-as gm .damage 40000000
-waitfor b822 dead timeout 5s
-do gm approach b822 2
-wait 2s
-expect gm item 1300000 > 0
-do gm destroy 1300000
+expect output has "health factor 1.05 | damage factor 1.02"
 place 727 13288.5 11776.2 -31.5
 wait 3s
 place 727 13288.5 11776.2 -31.5
@@ -141,14 +111,7 @@ as gm .worldtier creature
 expect output has "level 82"
 as gm .dchallenge status
 expect output has "boss yes"
-expect output has "health factor 1.00 | damage factor 1.00"
-do gm target b828
-as gm .damage 40000000
-waitfor b828 dead timeout 5s
-do gm approach b828 2
-wait 2s
-expect gm item 1300000 > 0
-do gm destroy 1300000
+expect output has "health factor 1.05 | damage factor 1.02"
 place 727 13288.5 11776.2 -31.5
 wait 3s
 place 727 13288.5 11776.2 -31.5

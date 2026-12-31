@@ -1,0 +1,30 @@
+name    mod-dungeon-challenge: a boss of a Turtle challenge leaves the loot of the heroic version
+# Server-side test bot run (mod-fl-testbots), T1. The director starts Frostmane Hollow alone on level 1 and kills Hailar with
+# `.damage` (after `.die` nothing drops: no player did the damage). mod-auto-loot picks up what lies within ten yards, so the
+# Shards of the Heroic World (1300000), which only heroic bosses leave, are in the bags. It needs four free slots.
+timeout 120s
+
+bot a warrior
+group none
+
+place 727 13288.5 11776.2 -31.5
+as gm .cheat god on
+do gm destroy 1300000
+as gm .dchallenge start 822 1
+waitfor gm map 822 timeout 20s
+wait 2s
+do gm goto -8019.1 -3462.6 188
+wait 1s
+pick hailar creature:930758 near gm
+require hailar exists
+do gm target hailar
+as gm .damage 40000000
+waitfor hailar dead timeout 5s
+do gm approach hailar 2
+wait 2s
+expect gm item 1300000 > 0
+
+cleanup
+do gm destroy 1300000
+as gm .cheat god off
+place 727 13288.5 11776.2 -31.5

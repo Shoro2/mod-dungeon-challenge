@@ -32,7 +32,7 @@ as gm .die
 waitfor b1 dead timeout 5s
 wait 1s
 
-log place 2 - Tan'sha the Sleek & Handler Oboka (930714)
+log place 2 - Tan'sha & Handler Oboka (930714)
 do gm goto -7552.6 -3312.9 193.8
 wait 2s
 pick b2 creature:930714 near gm
