@@ -54,7 +54,7 @@ source Lua blindly. The accepted snapshot4112 product is unchanged.
 - **Dungeon id = map id + 10000 per wing** (`DUNGEON_WING_STEP`, `GetDungeonMapId`): 10189-40189 are the four wings of
   map 189. Every `map_id` column of this module's tables, world and characters, holds a dungeon id, except
   `dungeon_challenge_spell_override`. `ChallengeRun` has both `dungeonId` and `mapId`.
-- **Listed dungeons** (`listed_bosses = 1`, all Classic and Burning Crusade): `dungeon_challenge_boss` is the rule. One
+- **Listed dungeons** (`listed_bosses = 1`, all Classic and Burning Crusade, eight of the eleven Turtle entries): `dungeon_challenge_boss` is the rule. One
   credit per position, when the last living creature of that position dies, however it dies. `ChallengeRun::bossMask` is
   saved with the run (`dungeon_challenge_active.boss_mask`). Every other dungeon keeps rank 3 / boss flag /
   `dungeon_challenge_boss_entry`; its list is for display only.
@@ -64,7 +64,11 @@ source Lua blindly. The accepted snapshot4112 product is unchanged.
 - **Entry requirements** do not apply to a start (`OnPlayerNotAvoidSatisfy`, `MayEnterForChallenge`).
 - **Two client files** because Lua 5.1 allows 200 locals per chunk; AIO loads them by name, tracker before window.
 - **Settings** in Lua come from the `.conf` (`Setting()` / `GetConfigValue`); nothing is mirrored any more.
-- `tests/dc_list_<map>[_<wing>].tbs`: one boss-list run per Classic and Burning Crusade challenge.
+- `tests/dc_list_<map>[_<wing>].tbs`: one boss-list run per listed challenge. `dc_turtle_strength.tbs` compares level 1
+  with the heroic version, `dc_turtle_loot.tbs` checks its loot. Test accounts start at most five instances an hour
+  (`AccountInstancesPerHour`): a "starting" without an arrival is that limit.
+- **Turtle dungeons** run in the core's heroic version (`world_tier_zone`), their names and lists are in
+  `04_dungeon_challenge_turtle_dungeons.sql`. `.dchallenge way` also walks lava floors (maps 816 and 818 mark theirs so).
 
 Where the older sections below say otherwise, this one is right.
 

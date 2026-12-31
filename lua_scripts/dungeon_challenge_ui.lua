@@ -610,7 +610,7 @@ local rewardText = NewText(ChallengePage, "GameFontHighlightSmall", PAD, 392, IN
 local heroicText = NewText(ChallengePage, "GameFontHighlightSmall", PAD, 408)
 heroicText:SetWidth(INNER_W)
 heroicText:SetTextColor(1, 0.6, 0.3)
-heroicText:SetText("Level 1 is its heroic version, for groups around Paragon 100.")
+heroicText:SetText("Level 1 is its heroic version, made for Paragon 100.")
 
 local groupText = NewText(ChallengePage, "GameFontDisableSmall", PAD, 440, 84)
 local startButton = FLUI.Button(ChallengePage, "Start", 180, 26, "DCStartButton")

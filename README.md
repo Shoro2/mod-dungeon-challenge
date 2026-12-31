@@ -39,9 +39,9 @@ damage and add affixes; completed runs pay gold, Paragon XP and items and are re
 ## Supported Dungeons
 
 The 16 WotLK dungeons below are enabled by default. The SQL also registers the Forgotten Land custom dungeons
-(maps 738-748) and five Turtle-WoW ported dungeons (maps 35, 800, 802, 808, 815); they only work on a
-server that has those maps, so disable the rows otherwise
-(`UPDATE dungeon_challenge_dungeons SET enabled = 0 WHERE map_id >= 738 OR map_id IN (35, 800, 802, 808, 815);`).
+(maps 738-748) and Turtle WoW's ten ported dungeons in eleven entries (maps 35, 800, 802, 808, 815, 816, 818 in two
+wings, 820, 822 and 828); they only work on a server that has those maps, so disable the rows otherwise
+(`UPDATE dungeon_challenge_dungeons SET enabled = 0 WHERE map_id MOD 10000 BETWEEN 738 AND 999 OR map_id = 35;`).
 Low-level dungeons are lifted to level 80 through `dungeon_challenge_scale.uplift_level`.
 
 Also enabled, with a fixed boss list each (`dungeon_challenge_boss`):
